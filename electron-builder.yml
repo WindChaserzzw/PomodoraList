@@ -1,0 +1,63 @@
+appId: com.pomodorolist.app
+productName: 番茄清单
+copyright: Copyright © 2026 Pomodoro List
+artifactName: PomodoroList-${version}-${arch}.${ext}
+
+directories:
+  output: release
+  buildResources: resources
+
+files:
+  - out/**/*
+  - package.json
+
+extraResources:
+  - from: src/main/db/migrations
+    to: migrations
+    filter:
+      - "**/*"
+  - from: resources/trayTemplate.png
+    to: trayTemplate.png
+  - from: resources/trayTemplate@2x.png
+    to: trayTemplate@2x.png
+  - from: resources/tray.png
+    to: tray.png
+
+asarUnpack:
+  - "**/*.node"
+
+mac:
+  category: public.app-category.productivity
+  icon: resources/icon.icns
+  target:
+    - dmg
+    - zip
+  hardenedRuntime: true
+  gatekeeperAssess: false
+
+dmg:
+  window:
+    width: 540
+    height: 380
+  contents:
+    - x: 140
+      y: 210
+    - x: 400
+      y: 210
+      type: link
+      path: /Applications
+
+win:
+  icon: resources/icon.png
+  target:
+    - nsis
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+
+linux:
+  icon: resources/icon.png
+  category: Utility
+  target:
+    - AppImage

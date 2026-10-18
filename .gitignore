@@ -1,0 +1,15 @@
+node_modules/
+.pnpm-store/
+.cache/
+.tmp-*/
+out/
+release/
+dist/
+artifacts/
+.DS_Store
+*.log
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.local

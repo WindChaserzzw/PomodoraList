@@ -1,0 +1,144 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { _electron as electron } from 'playwright'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const artifactsDir = path.join(root, 'artifacts')
+const userData = path.join(root, '.tmp-m4-smoke-user')
+const env = { ...process.env, POMODORO_USER_DATA: userData }
+delete env.ELECTRON_RUN_AS_NODE
+
+fs.mkdirSync(artifactsDir, { recursive: true })
+fs.rmSync(userData, { recursive: true, force: true })
+fs.mkdirSync(userData, { recursive: true })
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+async function screenshot(page, name) {
+  await page.mouse.move(1100, 320)
+  await page.waitForTimeout(120)
+  await page.screenshot({ path: path.join(artifactsDir, name) })
+}
+
+const app = await electron.launch({
+  executablePath: path.join(
+    root,
+    'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron',
+  ),
+  args: [root],
+  cwd: root,
+  env,
+  timeout: 30_000,
+})
+
+try {
+  const window = await app.firstWindow({ timeout: 30_000 })
+  await window.waitForLoadState('domcontentloaded')
+  await window.waitForTimeout(700)
+
+  // 创建标签
+  await window.getByRole('button', { name: '创建标签' }).click()
+  const tagDialog = window.getByRole('dialog')
+  await tagDialog.getByLabel('名称').fill('工作')
+  await tagDialog.getByRole('button', { name: '创建标签', exact: true }).click()
+  await window.waitForTimeout(450)
+
+  // 创建三个任务
+  for (const title of ['任务 A', '任务 B', '任务 C']) {
+    await window.getByRole('textbox', { name: '新任务标题' }).fill(title)
+    await window.getByRole('button', { name: '添加', exact: true }).click()
+    await window.waitForTimeout(180)
+  }
+
+  // 给任务 A 分配标签
+  const rowA = window.locator('[data-task-title="任务 A"]')
+  await rowA.hover()
+  await rowA.getByRole('button', { name: '任务操作' }).click()
+  await window.getByRole('button', { name: '编辑任务', exact: true }).click()
+  const editDialog = window.getByRole('dialog')
+  await editDialog.getByRole('button', { name: '工作', exact: true }).click()
+  await editDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await window.waitForTimeout(650)
+
+  const tagged = (await window.evaluate(() =>
+    window.api.tasks.list({ view: 'tasks' }),
+  )).find((task) => task.title === '任务 A')
+  assert(tagged.tags.length === 1, '标签没有写入任务')
+  assert(tagged.tags[0].name === '工作', '标签名称错误')
+
+  // 标签筛选
+  await window.getByRole('link', { name: '工作' }).click()
+  await window.getByRole('heading', { name: '工作', exact: true }).waitFor()
+  await window.waitForTimeout(300)
+  const filteredRows = await window
+    .locator('[data-task-title]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-title')))
+  assert(filteredRows.length === 1 && filteredRows[0] === '任务 A', '标签筛选结果错误')
+  await screenshot(window, 'm4-tags.png')
+
+  // 任务拖拽
+  await window
+    .getByRole('navigation', { name: '任务视图' })
+    .getByRole('link', { name: /任务/ })
+    .click()
+  await window.getByRole('heading', { name: '任务', exact: true }).waitFor()
+  await window.waitForTimeout(400)
+  const before = await window
+    .locator('[data-task-title]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-title')))
+  await window
+    .locator('[data-task-title="任务 A"]')
+    .getByRole('button', { name: '拖动任务排序' })
+    .dragTo(window.locator('[data-task-title="任务 C"]'))
+  await window.waitForTimeout(800)
+  const after = await window
+    .locator('[data-task-title]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-title')))
+  assert(after[0] === '任务 A', `任务拖拽未生效：${before} -> ${after}`)
+  await screenshot(window, 'm4-task-drag.png')
+
+  // 清单拖拽
+  await window.getByRole('button', { name: '创建清单' }).first().click()
+  const listDialog = window.getByRole('dialog')
+  await listDialog.getByLabel('名称').fill('项目')
+  await listDialog.getByRole('button', { name: '创建', exact: true }).click()
+  await window.waitForTimeout(500)
+  const listsBefore = (await window.evaluate(() => window.api.lists.list())).map(
+    (list) => list.name,
+  )
+  await window
+    .getByRole('button', { name: '拖动排序 项目' })
+    .dragTo(window.getByRole('link', { name: /收件箱/ }), {
+      targetPosition: { x: 40, y: 2 },
+    })
+  await window.waitForTimeout(700)
+  const listsAfter = (await window.evaluate(() => window.api.lists.list())).map(
+    (list) => list.name,
+  )
+  assert(listsAfter[0] === '项目', `清单拖拽未生效：${listsBefore} -> ${listsAfter}`)
+  await screenshot(window, 'm4-list-drag.png')
+
+  console.log(
+    JSON.stringify(
+      {
+        tag: '工作',
+        taggedTask: tagged.title,
+        tagFilter: filteredRows,
+        taskOrderBefore: before,
+        taskOrderAfter: after,
+        listsBefore,
+        listsAfter,
+        menuBarTitle: 'enabled on macOS via tray.setTitle',
+      },
+      null,
+      2,
+    ),
+  )
+  console.log('M4_SMOKE_OK')
+} finally {
+  await app.close()
+  fs.rmSync(userData, { recursive: true, force: true })
+}

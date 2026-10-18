@@ -1,0 +1,6 @@
+storeDir: .pnpm-store
+minimumReleaseAgeExclude:
+  - electron@44.9.0
+allowBuilds:
+  electron-winstaller: true
+  esbuild: true
