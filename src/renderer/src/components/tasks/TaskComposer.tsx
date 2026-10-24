@@ -1,72 +1,132 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { CaretDown, Minus, Plus } from '@phosphor-icons/react'
+import { Plus } from '@phosphor-icons/react'
 import { useQueryClient } from '@tanstack/react-query'
+import { invalidateTaskData, useLists } from '@renderer/lib/queries'
 import {
-  invalidateTaskData,
-  useLists,
-} from '@renderer/lib/queries'
-import {
+  dailyListName,
+  isDailyListName,
+  timeRangeMinutes,
   todayDateKey,
   tomorrowDateKey,
 } from '@renderer/lib/utils'
+import { DurationField } from '@renderer/components/ui/DurationField'
+import { ListPicker } from '@renderer/components/ui/ListPicker'
+import { SegmentedControl } from '@renderer/components/ui/SegmentedControl'
+import { TimeWindowField } from '@renderer/components/ui/TimeWindowField'
+import { TomatoCountField } from '@renderer/components/ui/TomatoCountField'
+
+type DateMode = 'today' | 'tomorrow' | 'custom'
 
 interface TaskComposerProps {
   defaultListId?: string
   defaultDueDate?: string | null
-  focusMinutes: number
+  defaultMinutes: number
 }
 
 export function TaskComposer({
   defaultListId,
   defaultDueDate = null,
-  focusMinutes,
+  defaultMinutes,
 }: TaskComposerProps) {
   const queryClient = useQueryClient()
   const listsQuery = useLists()
   const lists = listsQuery.data ?? []
   const inputRef = useRef<HTMLInputElement>(null)
   const titleId = useId()
-  const listId = useId()
-  const estimateId = useId()
-  const dueId = useId()
+  const durationId = useId()
 
+  const initialDate = defaultDueDate ?? todayDateKey()
   const [title, setTitle] = useState('')
   const [selectedListId, setSelectedListId] = useState(defaultListId ?? '')
-  const [estimate, setEstimate] = useState(1)
-  const [dueDate, setDueDate] = useState<string | null>(defaultDueDate)
+  const [dateMode, setDateMode] = useState<DateMode>(() =>
+    initialDate === todayDateKey()
+      ? 'today'
+      : initialDate === tomorrowDateKey()
+        ? 'tomorrow'
+        : 'custom',
+  )
+  const [dueDate, setDueDate] = useState(initialDate)
+  const [plannedMinutes, setPlannedMinutes] = useState(defaultMinutes)
+  const [startTime, setStartTime] = useState('')
+  const [endTime, setEndTime] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const listPickedByUserRef = useRef(Boolean(defaultListId))
+  const listSyncIdRef = useRef(0)
 
   useEffect(() => {
-    setDueDate(defaultDueDate ?? null)
-  }, [defaultDueDate])
+    setPlannedMinutes(defaultMinutes)
+  }, [defaultMinutes])
 
   useEffect(() => {
     setSelectedListId((current) => {
       if (current && lists.some((list) => list.id === current)) return current
-      return (
-        defaultListId ??
-        lists.find((list) => list.id === 'inbox')?.id ??
-        lists[0]?.id ??
-        ''
-      )
+      if (defaultListId && lists.some((list) => list.id === defaultListId)) {
+        return defaultListId
+      }
+      const dateList = lists.find((list) => list.name === dailyListName(dueDate))
+      return dateList?.id ?? lists[0]?.id ?? ''
     })
-  }, [defaultListId, lists])
+  }, [defaultListId, dueDate, lists])
 
-  const dueValue =
-    dueDate === todayDateKey()
-      ? 'today'
-      : dueDate === tomorrowDateKey()
-        ? 'tomorrow'
-        : 'none'
+  const selectedList = lists.find((list) => list.id === selectedListId)
+  const dateOptions: Array<{ value: DateMode; label: string }> = [
+    { value: 'today', label: '今天' },
+    { value: 'tomorrow', label: '明天' },
+    { value: 'custom', label: '自定义' },
+  ]
 
-  function changeDue(value: string): void {
-    if (value === 'today') setDueDate(todayDateKey())
-    else if (value === 'tomorrow') setDueDate(tomorrowDateKey())
-    else setDueDate(null)
+  async function syncListToDate(date: string): Promise<void> {
+    if (listPickedByUserRef.current) return
+    const current = lists.find((list) => list.id === selectedListId)
+    if (current && !isDailyListName(current.name)) return
+
+    const requestId = ++listSyncIdRef.current
+    try {
+      const next = await window.api.lists.ensureDaily({ date })
+      if (requestId !== listSyncIdRef.current) return
+      setSelectedListId(next.id)
+      void queryClient.invalidateQueries({ queryKey: ['lists'] })
+    } catch (syncError) {
+      if (requestId !== listSyncIdRef.current) return
+      setError(
+        syncError instanceof Error ? syncError.message : '无法准备当天清单',
+      )
+    }
   }
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+  function handleDateMode(nextMode: DateMode): void {
+    setDateMode(nextMode)
+    if (nextMode === 'custom') {
+      void syncListToDate(dueDate)
+      return
+    }
+    const nextDate = nextMode === 'today' ? todayDateKey() : tomorrowDateKey()
+    setDueDate(nextDate)
+    void syncListToDate(nextDate)
+  }
+
+  function handleCustomDate(nextDate: string): void {
+    if (!nextDate) return
+    setDueDate(nextDate)
+    void syncListToDate(nextDate)
+  }
+
+  function handleTimeWindow(next: {
+    startTime: string
+    endTime: string
+  }): void {
+    setStartTime(next.startTime)
+    setEndTime(next.endTime)
+    const derived = timeRangeMinutes(next.startTime, next.endTime)
+    if (derived !== null) {
+      setPlannedMinutes(Math.min(720, derived))
+    }
+  }
+
+  async function handleSubmit(
+    event: React.FormEvent<HTMLFormElement>,
+  ): Promise<void> {
     event.preventDefault()
     const cleanTitle = title.trim()
     if (!cleanTitle) {
@@ -78,6 +138,14 @@ export function TaskComposer({
       setError('请先选择一个清单')
       return
     }
+    if (Boolean(startTime) !== Boolean(endTime)) {
+      setError('开始时间和结束时间需要同时填写')
+      return
+    }
+    if (startTime && endTime && endTime <= startTime) {
+      setError('结束时间需要晚于开始时间')
+      return
+    }
 
     setSubmitting(true)
     setError(null)
@@ -85,17 +153,22 @@ export function TaskComposer({
       await window.api.tasks.create({
         title: cleanTitle,
         listId: selectedListId,
-        estimatePomodoros: estimate,
-        focusMinutes,
+        plannedMinutes,
         dueDate,
+        startTime: startTime || null,
+        endTime: endTime || null,
         priority: 0,
       })
       invalidateTaskData(queryClient)
       setTitle('')
-      setEstimate(1)
+      setStartTime('')
+      setEndTime('')
+      setPlannedMinutes(defaultMinutes)
       inputRef.current?.focus()
     } catch (createError) {
-      setError(createError instanceof Error ? createError.message : '创建任务失败')
+      setError(
+        createError instanceof Error ? createError.message : '创建任务失败',
+      )
     } finally {
       setSubmitting(false)
     }
@@ -103,108 +176,93 @@ export function TaskComposer({
 
   return (
     <div>
-      <form
-        onSubmit={(event) => void handleSubmit(event)}
-        className="surface-card flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2.5"
-      >
-        <Plus
-          size={18}
-          weight="bold"
-          className="shrink-0 text-[var(--accent)]"
-        />
-        <label htmlFor={titleId} className="sr-only">
-          新任务标题
-        </label>
-        <input
-          id={titleId}
-          ref={inputRef}
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder="添加任务，按回车保存"
-          maxLength={200}
-          className="h-8 min-w-[160px] flex-1 bg-transparent text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
-        />
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label htmlFor={listId} className="sr-only">
-            清单
-          </label>
-          <select
-            id={listId}
-            value={selectedListId}
-            onChange={(event) => setSelectedListId(event.target.value)}
-            disabled={listsQuery.isLoading || lists.length === 0}
-            className="h-8 max-w-[110px] rounded-full bg-[var(--bg-subtle)] px-2.5 text-[11px] text-[var(--text-secondary)] outline-none"
-          >
-            {lists.map((list) => (
-              <option key={list.id} value={list.id}>
-                {list.name}
-              </option>
-            ))}
-          </select>
-
-          <div
-            className="flex h-8 items-center gap-0.5 rounded-full bg-[var(--bg-subtle)] px-1"
-            aria-label="预计番茄数"
-          >
-            <span id={estimateId} className="sr-only">
-              预计番茄数
+      <form onSubmit={(event) => void handleSubmit(event)}>
+        <div className="surface-card overflow-hidden">
+          <div className="flex items-center gap-3 px-4 pb-3 pt-3.5">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Plus size={14} weight="bold" />
             </span>
-            <button
-              type="button"
-              aria-label="减少番茄数"
-              disabled={estimate <= 1}
-              onClick={() => setEstimate((value) => Math.max(1, value - 1))}
-              className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-tertiary)] hover:bg-white hover:text-[var(--text-primary)] disabled:opacity-30"
-            >
-              <Minus size={11} weight="bold" />
-            </button>
-            <span className="min-w-[22px] text-center text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
-              {estimate}
-            </span>
-            <button
-              type="button"
-              aria-label="增加番茄数"
-              disabled={estimate >= 99}
-              onClick={() => setEstimate((value) => Math.min(99, value + 1))}
-              className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-tertiary)] hover:bg-white hover:text-[var(--text-primary)] disabled:opacity-30"
-            >
-              <Plus size={11} weight="bold" />
-            </button>
-          </div>
-
-          <label htmlFor={dueId} className="sr-only">
-            到期日
-          </label>
-          <div className="relative">
-            <select
-              id={dueId}
-              value={dueValue}
-              onChange={(event) => changeDue(event.target.value)}
-              className="h-8 appearance-none rounded-full bg-[var(--bg-subtle)] py-0 pl-2.5 pr-6 text-[11px] text-[var(--text-secondary)] outline-none"
-            >
-              <option value="none">无日期</option>
-              <option value="today">今天</option>
-              <option value="tomorrow">明天</option>
-            </select>
-            <CaretDown
-              size={10}
-              className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]"
+            <label htmlFor={titleId} className="sr-only">
+              新任务标题
+            </label>
+            <input
+              id={titleId}
+              ref={inputRef}
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="接下来要做什么？按回车保存"
+              maxLength={200}
+              className="h-8 min-w-[140px] flex-1 bg-transparent text-[13px] text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
             />
+            <button
+              type="submit"
+              disabled={submitting || lists.length === 0}
+              className="h-8 shrink-0 rounded-full bg-[var(--accent)] px-4 text-[11px] font-semibold text-white shadow-[0_1px_2px_rgba(234,97,90,0.3)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-45"
+            >
+              {submitting ? '保存中…' : '添加'}
+            </button>
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting || lists.length === 0}
-            className="h-8 rounded-full bg-[var(--accent)] px-3 text-[11px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-45"
-          >
-            {submitting ? '保存中…' : '添加'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[rgba(247,247,250,0.66)] px-4 py-2.5">
+            <SegmentedControl
+              ariaLabel="任务日期"
+              value={dateMode}
+              options={dateOptions}
+              onChange={handleDateMode}
+            />
+
+            {dateMode === 'custom' && (
+              <input
+                type="date"
+                aria-label="自定义日期"
+                value={dueDate}
+                onChange={(event) => handleCustomDate(event.target.value)}
+                className="h-8 rounded-full border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[11px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)]"
+              />
+            )}
+
+            <TomatoCountField
+              minutes={plannedMinutes}
+              pomodoroMinutes={defaultMinutes}
+              onChange={setPlannedMinutes}
+              testId="composer-tomato-count"
+            />
+
+            <DurationField
+              inputId={durationId}
+              value={plannedMinutes}
+              onChange={setPlannedMinutes}
+            />
+
+            <TimeWindowField
+              startTime={startTime}
+              endTime={endTime}
+              onChange={handleTimeWindow}
+            />
+
+            <div className="ml-auto">
+              <ListPicker
+                lists={lists}
+                value={selectedListId}
+                disabled={listsQuery.isLoading || lists.length === 0}
+                onChange={(listId) => {
+                  listPickedByUserRef.current = true
+                  setSelectedListId(listId)
+                }}
+              />
+            </div>
+          </div>
         </div>
       </form>
 
+      {selectedList && isDailyListName(selectedList.name) && (
+        <p className="mt-1.5 px-2 text-[10px] text-[var(--text-tertiary)]">
+          新任务会保存到当天清单「{selectedList.name}」。
+        </p>
+      )}
+
       {error && (
-        <p className="mt-1 px-2 text-[11px] text-[var(--accent-strong)]">
+        <p className="mt-1.5 px-2 text-[11px] text-[var(--accent-strong)]">
           {error}
         </p>
       )}

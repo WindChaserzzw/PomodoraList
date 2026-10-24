@@ -28,10 +28,20 @@ export function isoToLocalDateKey(iso: string | null | undefined): string | null
 }
 
 export function remainingMinutes(task: {
-  estimatePomodoros: number
-  focusMinutes: number
+  plannedMinutes: number
   focusedMs: number
 }): number {
-  const totalMs = task.estimatePomodoros * task.focusMinutes * 60_000
+  const totalMs = task.plannedMinutes * 60_000
   return Math.max(0, Math.ceil((totalMs - task.focusedMs) / 60_000))
+}
+
+/** 每日清单名：2026-10-24 -> 2026.10.24 */
+export function dailyListName(dateKey = todayDateKey()): string {
+  return dateKey.replaceAll('-', '.')
+}
+
+const DAILY_LIST_NAME_PATTERN = /^\d{4}\.\d{2}\.\d{2}$/
+
+export function isDailyListName(name: string): boolean {
+  return DAILY_LIST_NAME_PATTERN.test(name)
 }

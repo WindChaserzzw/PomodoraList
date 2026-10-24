@@ -5,6 +5,7 @@ import type { DbHandle } from './db/client'
 import { createDatabase } from './db/client'
 import { registerIpcHandlers } from './ipc/register'
 import { createTray, type TrayController } from './platform/tray'
+import { migrateLegacyInbox } from './services/listService'
 import { getAppSettings } from './services/settingsService'
 import { TimerService } from './services/timerService'
 import { createMainWindow, getMainWindow } from './windows/mainWindow'
@@ -54,6 +55,8 @@ function broadcastMilestone(payload: unknown): void {
 function bootstrap(): void {
   try {
     dbHandle = createDatabase()
+    // 旧版本的系统「收件箱」在启动时并入当天日期清单。
+    migrateLegacyInbox(dbHandle)
     const settings = getAppSettings(dbHandle)
     timerService = new TimerService(
       dbHandle,

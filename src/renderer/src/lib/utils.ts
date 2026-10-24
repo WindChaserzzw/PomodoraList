@@ -19,6 +19,48 @@ export function tomorrowDateKey(): string {
   return dateKey(addDays(new Date(), 1))
 }
 
+/** 日期清单名：2026-10-24 -> 2026.10.24 */
+export function dailyListName(dateKeyValue = todayDateKey()): string {
+  return dateKeyValue.replaceAll('-', '.')
+}
+
+export function isDailyListName(name: string): boolean {
+  return /^\d{4}\.\d{2}\.\d{2}$/.test(name)
+}
+
+export function formatTimeRange(
+  startTime: string | null,
+  endTime: string | null,
+): string {
+  if (!startTime || !endTime) return ''
+  return `${startTime} – ${endTime}`
+}
+
+/** 返回时段分钟数；时间不合法或结束不晚于开始时返回 null。 */
+export function timeRangeMinutes(
+  startTime: string | null,
+  endTime: string | null,
+): number | null {
+  if (!startTime || !endTime) return null
+  const [startHour, startMinute] = startTime.split(':').map(Number)
+  const [endHour, endMinute] = endTime.split(':').map(Number)
+  if (
+    !Number.isFinite(startHour) ||
+    !Number.isFinite(startMinute) ||
+    !Number.isFinite(endHour) ||
+    !Number.isFinite(endMinute)
+  ) {
+    return null
+  }
+  const minutes =
+    endHour * 60 + endMinute - (startHour * 60 + startMinute)
+  return minutes > 0 ? minutes : null
+}
+
+export function currentTimeKey(date = new Date()): string {
+  return format(date, 'HH:mm')
+}
+
 export function todayLabel(date = new Date()): string {
   return format(date, 'M月d日 EEEE', { locale: zhCN })
 }

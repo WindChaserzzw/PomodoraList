@@ -19,6 +19,7 @@
     "dist": "pnpm build && electron-builder",
     "smoke:m3": "node scripts/m3-smoke.mjs",
     "smoke:m4": "node scripts/m4-smoke.mjs",
+    "smoke:m5": "node scripts/m5-verify.mjs",
     "dist:mac": "bash scripts/package-mac.sh"
   },
   "packageManager": "pnpm@11.28.5",

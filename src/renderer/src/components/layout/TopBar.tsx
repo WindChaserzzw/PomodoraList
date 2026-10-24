@@ -19,9 +19,9 @@ export function TopBar() {
     >
       <div className="flex min-w-0 items-center gap-3">
         <Link
-          to="/today"
+          to="/tasks"
           className="flex items-center gap-2.5 rounded-md"
-          aria-label="回到今天"
+          aria-label="回到未完成"
         >
           <TomatoMark className="h-6 w-6" />
           <span className="text-[15px] font-semibold tracking-[-0.01em]">
@@ -32,7 +32,7 @@ export function TopBar() {
           本地优先
         </span>
         <span className="rounded-full border border-[var(--accent-soft)] bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-strong)]">
-          M4
+          M5
         </span>
       </div>
 

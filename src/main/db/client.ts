@@ -7,7 +7,7 @@ import { app } from 'electron'
 import log from 'electron-log/main'
 import { DEFAULT_SETTINGS } from '../../shared/contracts'
 import * as schema from './schema'
-import { lists, settings } from './schema'
+import { settings } from './schema'
 
 export interface DbHandle {
   db: BetterSQLite3Database<typeof schema>
@@ -15,8 +15,6 @@ export interface DbHandle {
   path: string
   migrationsFolder: string
 }
-
-const INBOX_ID = 'inbox'
 
 function nowIso(): string {
   return new Date().toISOString()
@@ -45,19 +43,6 @@ function resolveMigrationsFolder(): string {
 
 function seed(db: BetterSQLite3Database<typeof schema>): void {
   const now = nowIso()
-
-  db.insert(lists)
-    .values({
-      id: INBOX_ID,
-      name: '收件箱',
-      color: '#EA615A',
-      icon: 'tray',
-      sortKey: 'a0',
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflictDoNothing()
-    .run()
 
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     db.insert(settings)
@@ -97,5 +82,3 @@ export function createDatabase(): DbHandle {
     throw error
   }
 }
-
-export { INBOX_ID }

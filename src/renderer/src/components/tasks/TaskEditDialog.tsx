@@ -6,9 +6,16 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { TaskItem, TaskListSummary } from '@shared/contracts'
 import {
   invalidateTaskData,
+  useSettings,
   useTags,
   useTaskFocusSessions,
 } from '@renderer/lib/queries'
+import { timeRangeMinutes } from '@renderer/lib/utils'
+import { DurationField } from '@renderer/components/ui/DurationField'
+import { ListPicker } from '@renderer/components/ui/ListPicker'
+import { SegmentedControl } from '@renderer/components/ui/SegmentedControl'
+import { TimeWindowField } from '@renderer/components/ui/TimeWindowField'
+import { TomatoCountField } from '@renderer/components/ui/TomatoCountField'
 
 interface TaskEditDialogProps {
   task: TaskItem | null
@@ -16,6 +23,13 @@ interface TaskEditDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
+
+const PRIORITY_OPTIONS = [
+  { value: '0', label: '无' },
+  { value: '1', label: '低' },
+  { value: '2', label: '中' },
+  { value: '3', label: '高' },
+]
 
 export function TaskEditDialog({
   task,
@@ -25,33 +39,34 @@ export function TaskEditDialog({
 }: TaskEditDialogProps) {
   const queryClient = useQueryClient()
   const titleId = useId()
-  const listSelectId = useId()
-  const estimateId = useId()
-  const minutesId = useId()
   const dueId = useId()
-  const priorityId = useId()
+  const durationId = useId()
   const notesId = useId()
 
   const [title, setTitle] = useState('')
   const [listId, setListId] = useState('')
-  const [estimate, setEstimate] = useState(1)
-  const [focusMinutes, setFocusMinutes] = useState(30)
+  const [plannedMinutes, setPlannedMinutes] = useState(30)
   const [dueDate, setDueDate] = useState('')
+  const [startTime, setStartTime] = useState('')
+  const [endTime, setEndTime] = useState('')
   const [priority, setPriority] = useState(0)
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const historyQuery = useTaskFocusSessions(task?.id, open)
   const tagsQuery = useTags()
+  const settingsQuery = useSettings()
+  const pomodoroMinutes = settingsQuery.data?.focusMinutes ?? 30
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([])
 
   useEffect(() => {
     if (!open || !task) return
     setTitle(task.title)
     setListId(task.listId)
-    setEstimate(task.estimatePomodoros)
-    setFocusMinutes(task.focusMinutes)
+    setPlannedMinutes(task.plannedMinutes)
     setDueDate(task.dueDate ?? '')
+    setStartTime(task.startTime ?? '')
+    setEndTime(task.endTime ?? '')
     setPriority(task.priority)
     setNotes(task.notes)
     setSelectedTagIds(task.tags.map((tag) => tag.id))
@@ -60,12 +75,30 @@ export function TaskEditDialog({
 
   if (!task) return null
 
+  function handleTimeWindow(next: {
+    startTime: string
+    endTime: string
+  }): void {
+    setStartTime(next.startTime)
+    setEndTime(next.endTime)
+    const derived = timeRangeMinutes(next.startTime, next.endTime)
+    if (derived !== null) setPlannedMinutes(Math.min(720, derived))
+  }
+
   async function handleSave(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
     if (!task) return
     const cleanTitle = title.trim()
     if (!cleanTitle) {
       setError('任务标题不能为空')
+      return
+    }
+    if (Boolean(startTime) !== Boolean(endTime)) {
+      setError('开始时间和结束时间需要同时填写')
+      return
+    }
+    if (startTime && endTime && endTime <= startTime) {
+      setError('结束时间需要晚于开始时间')
       return
     }
 
@@ -77,9 +110,10 @@ export function TaskEditDialog({
         patch: {
           title: cleanTitle,
           listId,
-          estimatePomodoros: estimate,
-          focusMinutes,
+          plannedMinutes,
           dueDate: dueDate || null,
+          startTime: startTime || null,
+          endTime: endTime || null,
           priority,
           notes,
           tagIds: selectedTagIds,
@@ -98,14 +132,14 @@ export function TaskEditDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-[rgba(20,22,28,0.32)] backdrop-blur-[2px]" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[88vh] w-[min(520px,calc(100vw-40px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[18px] border border-[var(--border)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-menu)] focus:outline-none">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[88vh] w-[min(560px,calc(100vw-40px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[18px] border border-[var(--border)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-menu)] focus:outline-none">
           <div className="flex items-start justify-between gap-4">
             <div>
               <Dialog.Title className="text-[18px] font-semibold tracking-[-0.01em]">
                 编辑任务
               </Dialog.Title>
               <Dialog.Description className="mt-1 text-[11px] text-[var(--text-tertiary)]">
-                修改清单、预计番茄和到期日；不会改变历史专注记录。
+                调整清单、番茄数、预计时长和当天时段；专注记录不会被改写。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -120,7 +154,10 @@ export function TaskEditDialog({
           </div>
 
           <form onSubmit={(event) => void handleSave(event)} className="mt-5">
-            <label htmlFor={titleId} className="text-[11px] font-medium text-[var(--text-secondary)]">
+            <label
+              htmlFor={titleId}
+              className="text-[11px] font-medium text-[var(--text-secondary)]"
+            >
               标题
             </label>
             <input
@@ -134,24 +171,23 @@ export function TaskEditDialog({
 
             <div className="mt-4 grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor={listSelectId} className="text-[11px] font-medium text-[var(--text-secondary)]">
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
                   清单
-                </label>
-                <select
-                  id={listSelectId}
-                  value={listId}
-                  onChange={(event) => setListId(event.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-2 text-[12px] outline-none focus:border-[var(--accent)]"
-                >
-                  {lists.map((list) => (
-                    <option key={list.id} value={list.id}>
-                      {list.name}
-                    </option>
-                  ))}
-                </select>
+                </span>
+                <div className="mt-1.5">
+                  <ListPicker
+                    lists={lists}
+                    value={listId}
+                    onChange={setListId}
+                    className="h-10 w-full max-w-none justify-between rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-3 text-[12px]"
+                  />
+                </div>
               </div>
               <div>
-                <label htmlFor={dueId} className="text-[11px] font-medium text-[var(--text-secondary)]">
+                <label
+                  htmlFor={dueId}
+                  className="text-[11px] font-medium text-[var(--text-secondary)]"
+                >
                   到期日
                 </label>
                 <input
@@ -159,57 +195,69 @@ export function TaskEditDialog({
                   type="date"
                   value={dueDate}
                   onChange={(event) => setDueDate(event.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-2 text-[12px] outline-none focus:border-[var(--accent)]"
+                  className="mt-1.5 h-10 w-full rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-3 text-[12px] outline-none focus:border-[var(--accent)]"
                 />
               </div>
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-3">
               <div>
-                <label htmlFor={estimateId} className="text-[11px] font-medium text-[var(--text-secondary)]">
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
                   番茄数
-                </label>
-                <input
-                  id={estimateId}
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={estimate}
-                  onChange={(event) => setEstimate(Number(event.target.value) || 1)}
-                  className="mt-1.5 h-10 w-full rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-2 text-[12px] outline-none focus:border-[var(--accent)]"
-                />
+                </span>
+                <div className="mt-1.5">
+                  <TomatoCountField
+                    minutes={plannedMinutes}
+                    pomodoroMinutes={pomodoroMinutes}
+                    onChange={setPlannedMinutes}
+                    testId="edit-tomato-count"
+                    className="h-10 w-full justify-center rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)]"
+                  />
+                </div>
               </div>
               <div>
-                <label htmlFor={minutesId} className="text-[11px] font-medium text-[var(--text-secondary)]">
-                  每个番茄分钟
-                </label>
-                <input
-                  id={minutesId}
-                  type="number"
-                  min={1}
-                  max={180}
-                  value={focusMinutes}
-                  onChange={(event) =>
-                    setFocusMinutes(Number(event.target.value) || 30)
-                  }
-                  className="mt-1.5 h-10 w-full rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-2 text-[12px] outline-none focus:border-[var(--accent)]"
-                />
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  预计时长
+                </span>
+                <div className="mt-1.5">
+                  <DurationField
+                    inputId={durationId}
+                    value={plannedMinutes}
+                    onChange={setPlannedMinutes}
+                    className="h-10 w-full justify-start rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-3 text-[12px]"
+                  />
+                </div>
               </div>
               <div>
-                <label htmlFor={priorityId} className="text-[11px] font-medium text-[var(--text-secondary)]">
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
                   优先级
-                </label>
-                <select
-                  id={priorityId}
-                  value={priority}
-                  onChange={(event) => setPriority(Number(event.target.value))}
-                  className="mt-1.5 h-10 w-full rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-2 text-[12px] outline-none focus:border-[var(--accent)]"
-                >
-                  <option value={0}>无</option>
-                  <option value={1}>低</option>
-                  <option value={2}>中</option>
-                  <option value={3}>高</option>
-                </select>
+                </span>
+                <div className="mt-1.5">
+                  <SegmentedControl
+                    ariaLabel="优先级"
+                    value={String(priority)}
+                    options={PRIORITY_OPTIONS}
+                    onChange={(value) => setPriority(Number(value))}
+                    className="h-10 w-full justify-between rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-1.5"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                当天时段
+                <span className="ml-1.5 font-normal text-[var(--text-tertiary)]">
+                  可选
+                </span>
+              </span>
+              <div className="mt-1.5">
+                <TimeWindowField
+                  startTime={startTime}
+                  endTime={endTime}
+                  onChange={handleTimeWindow}
+                  className="h-10 w-full justify-between rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] pl-1.5 pr-1"
+                />
               </div>
             </div>
 
@@ -254,7 +302,10 @@ export function TaskEditDialog({
             </div>
 
             <div className="mt-4">
-              <label htmlFor={notesId} className="text-[11px] font-medium text-[var(--text-secondary)]">
+              <label
+                htmlFor={notesId}
+                className="text-[11px] font-medium text-[var(--text-secondary)]"
+              >
                 备注
               </label>
               <textarea
@@ -271,11 +322,18 @@ export function TaskEditDialog({
             <div className="mt-4 rounded-[10px] border border-[var(--border)] bg-[var(--bg-app)] px-3 py-3">
               <div className="flex items-center justify-between gap-3">
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                  <ClockCounterClockwise size={12} className="text-[var(--accent)]" />
+                  <ClockCounterClockwise
+                    size={12}
+                    className="text-[var(--accent)]"
+                  />
                   专注记录
                 </span>
                 <span className="text-[9px] text-[var(--text-tertiary)]">
-                  累计 {task.focusedMs > 0 ? Math.max(1, Math.round(task.focusedMs / 60_000)) : 0} 分钟
+                  累计{' '}
+                  {task.focusedMs > 0
+                    ? Math.max(1, Math.round(task.focusedMs / 60_000))
+                    : 0}{' '}
+                  分钟
                 </span>
               </div>
               {historyQuery.data?.length ? (

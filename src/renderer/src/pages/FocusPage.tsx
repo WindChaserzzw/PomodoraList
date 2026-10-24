@@ -12,23 +12,35 @@ import {
   ArrowLeft,
   ArrowCounterClockwise,
   ArrowsOut,
-  CaretDown,
   CheckCircle,
+  Clock,
   Pause,
   Play,
+  Stop,
 } from '@phosphor-icons/react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
+import type { TaskItem } from '@shared/contracts'
 import { BackgroundPopover } from '@renderer/components/focus/BackgroundPopover'
+import { FocusProgressRing } from '@renderer/components/focus/FocusProgressRing'
+import { FocusTaskPicker } from '@renderer/components/focus/FocusTaskPicker'
+import { PomodoroDurationPopover } from '@renderer/components/focus/PomodoroDurationPopover'
 import { WhiteNoisePopover } from '@renderer/components/focus/WhiteNoisePopover'
 import { TomatoDots } from '@renderer/components/icons/TomatoMark'
-import { useFocusToday, useSettings, useTasks } from '@renderer/lib/queries'
+import {
+  invalidateTaskData,
+  useFocusToday,
+  useSettings,
+  useTasks,
+} from '@renderer/lib/queries'
 import {
   focusBackgroundOption,
   type FocusBackground,
 } from '@renderer/lib/focusBackgrounds'
-import { cn, formatMinutes } from '@renderer/lib/utils'
+import { cn, formatMinutes, formatTimeRange } from '@renderer/lib/utils'
 import {
+  completeTimerTask,
+  detachTimerTask,
   formatTimer,
   loadTimerTask,
   pauseTimer,
@@ -50,6 +62,9 @@ export function FocusPage() {
 
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
+  const [autoAdvanceTaskId, setAutoAdvanceTaskId] = useState<string | null>(
+    null,
+  )
   const [hoursDraft, setHoursDraft] = useState('')
   const [minutesDraft, setMinutesDraft] = useState('')
   const [secondsDraft, setSecondsDraft] = useState('')
@@ -61,16 +76,30 @@ export function FocusPage() {
   const secondOverwriteRef = useRef(true)
   const editorRef = useRef<HTMLDivElement>(null)
   const attemptedTaskRef = useRef<string | null>(null)
+  const previousStatusRef = useRef(snapshot.status)
+  const previousOpenTasksRef = useRef<TaskItem[]>([])
 
   const isMac = document.documentElement.dataset.platform === 'darwin'
   const background = focusBackgroundOption(settingsQuery.data?.focusBackground)
-  const openTasks = tasksQuery.data ?? []
+  const openTasks = (tasksQuery.data ?? []).filter(
+    (task) => task.status === 'open',
+  )
   const todayOpen = (todayTasksQuery.data ?? []).filter(
     (task) => task.status === 'open',
   )
+  const currentTask = openTasks.find((task) => task.id === snapshot.taskId)
   const running = snapshot.status === 'running'
   const paused = snapshot.status === 'paused'
   const finished = snapshot.status === 'finished'
+  const progress =
+    snapshot.totalMs > 0
+      ? Math.min(1, Math.max(0, snapshot.remainingMs / snapshot.totalMs))
+      : 0
+  const pomodoroMinutes = settingsQuery.data?.focusMinutes ?? 30
+  const tomatoCount = Math.max(
+    1,
+    Math.ceil(snapshot.totalMs / Math.max(1, pomodoroMinutes * 60_000)),
+  )
   const taskStillOpen = Boolean(
     snapshot.taskId && openTasks.some((task) => task.id === snapshot.taskId),
   )
@@ -81,6 +110,11 @@ export function FocusPage() {
     !taskStillOpen
   const canEditTime = !completed
   const canPrimary = !completed
+
+  function refreshAfterSessionChange(): void {
+    invalidateTaskData(queryClient)
+    void queryClient.invalidateQueries({ queryKey: ['stats', 'focus-today'] })
+  }
 
   useEffect(() => {
     if (!requestedTaskId || tasksQuery.isLoading || !tasksQuery.isSuccess) {
@@ -96,29 +130,117 @@ export function FocusPage() {
     void loadTimerTask(requestedTaskId).then((result) => {
       if (!result) {
         setError('无法载入任务，可能已经完成或没有剩余时间。')
+        return
       }
+      refreshAfterSessionChange()
     })
+  // 只在 URL 或任务列表变化时处理；不要把 snapshot 放进依赖，
+  // 否则切换任务/切回独立专注过程中会被旧的 taskId 再次载入。
   }, [
     openTasks,
-    paused,
     requestedTaskId,
-    running,
-    snapshot.taskId,
     tasksQuery.isLoading,
     tasksQuery.isSuccess,
   ])
 
+  // 记录「刚完成」的瞬间：只有从运行/暂停自然或手动结束时才自动切换，
+  // 页面首次打开就是 finished 的恢复场景不会触发。
+  useEffect(() => {
+    const previousStatus = previousStatusRef.current
+    previousStatusRef.current = snapshot.status
+    if (
+      snapshot.taskId &&
+      snapshot.endReason === 'completed' &&
+      snapshot.status === 'finished' &&
+      (previousStatus === 'running' || previousStatus === 'paused')
+    ) {
+      setAutoAdvanceTaskId(snapshot.taskId)
+    }
+  }, [snapshot.endReason, snapshot.status, snapshot.taskId])
+
+  // 保留完成前的任务顺序，用于找到「下一个」任务。
+  useEffect(() => {
+    if (autoAdvanceTaskId) return
+    if (
+      snapshot.taskId &&
+      openTasks.some((task) => task.id === snapshot.taskId)
+    ) {
+      previousOpenTasksRef.current = openTasks
+    }
+  }, [autoAdvanceTaskId, openTasks, snapshot.taskId])
+
+  // 用户手动切换任务时取消待执行的自动切换。
+  useEffect(() => {
+    if (!autoAdvanceTaskId) return
+    if (snapshot.taskId !== autoAdvanceTaskId) {
+      setAutoAdvanceTaskId(null)
+    }
+  }, [autoAdvanceTaskId, snapshot.taskId])
+
+  // 等任务列表刷新、完成的任务从 openTasks 移除后，自动载入下一个任务；
+  // 没有剩余任务时切回独立专注。
+  useEffect(() => {
+    if (!autoAdvanceTaskId) return
+    if (snapshot.taskId !== autoAdvanceTaskId) return
+    if (!tasksQuery.isSuccess) return
+    if (openTasks.some((task) => task.id === autoAdvanceTaskId)) return
+
+    const handle = window.setTimeout(() => {
+      const remaining = openTasks.filter(
+        (task) => task.id !== autoAdvanceTaskId,
+      )
+      const previousTasks = previousOpenTasksRef.current
+      const completedIndex = previousTasks.findIndex(
+        (task) => task.id === autoAdvanceTaskId,
+      )
+      const nextTask =
+        (completedIndex >= 0
+          ? previousTasks
+              .slice(completedIndex + 1)
+              .find((task) => remaining.some((item) => item.id === task.id))
+          : undefined) ?? remaining[0]
+
+      setAutoAdvanceTaskId(null)
+      if (nextTask) {
+        void selectTask(nextTask.id)
+      } else {
+        void selectTask('')
+      }
+    }, 600)
+
+    return () => window.clearTimeout(handle)
+  }, [autoAdvanceTaskId, openTasks, snapshot.taskId, tasksQuery.isSuccess])
+
   async function selectTask(taskId: string): Promise<void> {
-    if (!taskId || running || paused) return
+    if (running) return
     setError(null)
     setEditing(false)
+
+    if (!taskId) {
+      // 先清掉 URL 再切换计时器，并暂时标记旧请求，
+      // 避免 effect 在 URL 更新前又把旧任务载入回来。
+      if (requestedTaskId) attemptedTaskRef.current = requestedTaskId
+      const next = new URLSearchParams(searchParams)
+      next.delete('taskId')
+      setSearchParams(next, { replace: true })
+      const detached = await detachTimerTask()
+      if (!detached) {
+        setError('无法切换到独立专注，请重试。')
+        return
+      }
+      refreshAfterSessionChange()
+      attemptedTaskRef.current = null
+      return
+    }
+
     attemptedTaskRef.current = taskId
+    setSearchParams({ taskId }, { replace: true })
     const result = await loadTimerTask(taskId)
     if (!result) {
       setError('无法载入任务，可能已经完成或没有剩余时间。')
       return
     }
-    setSearchParams({ taskId }, { replace: true })
+    refreshAfterSessionChange()
   }
 
   async function handlePrimary(): Promise<void> {
@@ -140,6 +262,18 @@ export function FocusPage() {
     setError(null)
     const result = await resetTimer()
     if (!result) setError('重置失败，请重试。')
+  }
+
+  async function handleStopAndComplete(): Promise<void> {
+    if (!snapshot.taskId || (!running && !paused)) return
+    setEditing(false)
+    setError(null)
+    const result = await completeTimerTask()
+    if (!result) {
+      setError('停止失败，请重试。')
+      return
+    }
+    refreshAfterSessionChange()
   }
 
   function updateDraft(
@@ -281,7 +415,7 @@ export function FocusPage() {
       >
         <div className="window-no-drag flex items-center gap-2.5">
           <Link
-            to="/today"
+            to="/tasks"
             className="flex h-8 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 text-[10px] text-white/55 transition-colors hover:bg-white/[0.09] hover:text-white/85"
           >
             <ArrowLeft size={13} />
@@ -289,7 +423,7 @@ export function FocusPage() {
           </Link>
           <h1 className="text-[12px] font-medium text-white/70">专注</h1>
           <span className="rounded-full border border-white/10 px-1.5 py-0.5 text-[8px] text-white/35">
-            M4
+            M5
           </span>
         </div>
 
@@ -312,44 +446,33 @@ export function FocusPage() {
       <div className="relative z-10 flex min-h-0 flex-1">
         <div className="mx-auto grid w-full max-w-[1280px] flex-1 gap-8 px-8 pb-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <section className="flex min-h-0 flex-col items-center justify-center">
-            <div className="relative w-full max-w-[420px]">
-              <select
-                aria-label="选择专注任务"
-                value={snapshot.taskId ?? ''}
-                disabled={running || paused}
-                onChange={(event) => void selectTask(event.target.value)}
-                className="w-full appearance-none rounded-full border border-white/10 bg-white/[0.07] px-5 py-2.5 pr-10 text-center text-[12px] text-white/75 outline-none disabled:opacity-60"
-              >
-                <option value="" className="text-[#202228]">
-                  独立专注（不绑定任务）
-                </option>
-                {openTasks.map((task) => (
-                  <option
-                    key={task.id}
-                    value={task.id}
-                    className="text-[#202228]"
-                  >
-                    {task.title} · {task.estimatePomodoros} 个番茄
-                  </option>
-                ))}
-                {snapshot.taskId &&
-                  !openTasks.some((task) => task.id === snapshot.taskId) && (
-                    <option value={snapshot.taskId} className="text-[#202228]">
-                      {snapshot.taskTitle}
-                    </option>
-                  )}
-              </select>
-              <CaretDown
-                size={12}
-                className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-white/45"
+            <div className="w-full max-w-[420px]">
+              <FocusTaskPicker
+                tasks={openTasks}
+                selectedTaskId={snapshot.taskId}
+                selectedTaskTitle={snapshot.taskTitle}
+                selectedTaskPlannedMinutes={snapshot.taskPlannedMinutes}
+                disabled={running}
+                onSelect={(taskId) => void selectTask(taskId ?? '')}
               />
+              {snapshot.taskId && running && (
+                <p className="mt-2 text-center text-[10px] text-white/25">
+                  暂停后可切换任务或独立专注
+                </p>
+              )}
+              <div className="mt-2 flex justify-center">
+                <PomodoroDurationPopover />
+              </div>
             </div>
 
-            <div className="relative mt-7 flex h-[380px] w-[380px] items-center justify-center rounded-full border border-white/10">
-              <div className="pointer-events-none absolute inset-4 rounded-full border border-dashed border-white/10" />
-              <div className="pointer-events-none absolute inset-8 rounded-full border border-white/[0.04]" />
-              <div className="pointer-events-none absolute left-1/2 top-[-1px] h-4 w-[2px] -translate-x-1/2 rounded-full bg-[var(--accent)]" />
-              {editing ? (
+            <div className="relative mt-7 h-[380px] w-[380px]">
+              <FocusProgressRing
+                progress={progress}
+                running={running}
+                paused={paused}
+              />
+              <div className="absolute inset-0 flex items-center justify-center">
+                {editing ? (
                 <div
                   ref={editorRef}
                   onBlur={handleEditorBlur}
@@ -448,21 +571,29 @@ export function FocusPage() {
                   {formatTimer(snapshot.remainingMs)}
                 </button>
               )}
+              </div>
             </div>
 
             {snapshot.taskTitle && (
-              <div className="mt-3 flex items-center gap-2 text-[11px] text-white/45">
-                <TomatoDots
-                  count={Math.min(snapshot.taskEstimatePomodoros ?? 1, 5)}
-                  className="opacity-80"
-                />
-                <span>
-                  {snapshot.taskEstimatePomodoros ?? 1} 个番茄 ·{' '}
-                  {formatMinutes(
-                    (snapshot.taskEstimatePomodoros ?? 1) *
-                      (snapshot.taskFocusMinutes ?? 30),
-                  )}
+              <div
+                key={snapshot.taskId ?? 'standalone'}
+                className="focus-picker-label mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] text-white/45"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock size={12} className="text-white/35" />
+                  预计 {formatMinutes(snapshot.taskPlannedMinutes ?? 30)}
                 </span>
+                {currentTask?.startTime && currentTask.endTime && (
+                  <>
+                    <span className="text-white/20">·</span>
+                    <span className="tabular-nums">
+                      {formatTimeRange(
+                        currentTask.startTime,
+                        currentTask.endTime,
+                      )}
+                    </span>
+                  </>
+                )}
               </div>
             )}
 
@@ -503,6 +634,18 @@ export function FocusPage() {
                 )}
                 {completed ? '已完成' : primaryLabel}
               </button>
+              {snapshot.taskId && (running || paused) && (
+                <button
+                  type="button"
+                  onClick={() => void handleStopAndComplete()}
+                  aria-label="停止并完成任务"
+                  title="停止并提前完成当前任务"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/15 px-3 text-[10px] font-medium text-white/55 transition-colors hover:border-[rgba(234,97,90,0.5)] hover:bg-white/[0.06] hover:text-white/90"
+                >
+                  <Stop size={11} weight="fill" />
+                  停止
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleReset()}
@@ -512,7 +655,23 @@ export function FocusPage() {
               >
                 <ArrowCounterClockwise size={15} />
               </button>
-              <TomatoDots count={3} className="opacity-70" />
+              <span
+                data-testid="focus-tomato-count"
+                data-count={tomatoCount}
+                className="inline-flex items-center gap-1"
+                title={`共 ${tomatoCount} 个番茄 · 每个 ${pomodoroMinutes} 分钟`}
+              >
+                <TomatoDots
+                  count={Math.min(tomatoCount, 6)}
+                  label={`共 ${tomatoCount} 个番茄`}
+                  className="opacity-70"
+                />
+                {tomatoCount > 6 && (
+                  <span className="text-[10px] tabular-nums text-white/35">
+                    +{tomatoCount - 6}
+                  </span>
+                )}
+              </span>
             </div>
 
             {finished && (
@@ -568,7 +727,7 @@ export function FocusPage() {
                     <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/25" />
                     <span className="min-w-0 flex-1 truncate">{task.title}</span>
                     <span className="text-[9px] tabular-nums text-white/30">
-                      {task.estimatePomodoros}
+                      {formatMinutes(task.plannedMinutes)}
                     </span>
                   </button>
                 ))}

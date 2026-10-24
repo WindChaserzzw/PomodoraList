@@ -72,7 +72,7 @@ export function SettingsPage() {
       >
         <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[10px] font-medium text-[var(--text-tertiary)]">
           <Gear size={12} />
-          M4
+          M5
         </span>
       </PageHeader>
 
@@ -83,7 +83,7 @@ export function SettingsPage() {
             <h2 className="text-[13px] font-semibold">专注偏好</h2>
           </div>
           <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">
-            任务总时长模式；30 分钟节点默认静默，可改为应用内轻提示。
+            一个番茄默认 30 分钟，用于新建任务、独立专注和专注节点提醒。
           </p>
 
           <form onSubmit={(event) => void handleSave(event)} className="mt-4">
@@ -106,7 +106,7 @@ export function SettingsPage() {
               className="mt-1.5 h-10 w-full rounded-[9px] border border-[var(--border)] bg-[var(--bg-app)] px-3 text-[13px] outline-none focus:border-[var(--accent)]"
             />
             <p className="mt-1.5 text-[10px] text-[var(--text-tertiary)]">
-              影响新建任务的默认番茄长度；顶栏计时在空闲时同步使用该值。
+              修改后会同步到专注页；正在进行的计时和已创建任务的预计时长不会被改动。
             </p>
 
             <div className="mt-4 grid grid-cols-2 gap-3">
@@ -115,7 +115,7 @@ export function SettingsPage() {
                   htmlFor="milestone-reminder"
                   className="block text-[11px] font-medium text-[var(--text-secondary)]"
                 >
-                  30 分钟节点提醒
+                  专注节点提醒
                 </label>
                 <select
                   id="milestone-reminder"

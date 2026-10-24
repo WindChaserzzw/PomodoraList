@@ -17,12 +17,12 @@ import type {
 import { invalidateTaskData } from '@renderer/lib/queries'
 import {
   formatMinutes,
+  formatTimeRange,
   priorityColor,
   priorityLabel,
   todayDateKey,
   tomorrowDateKey,
 } from '@renderer/lib/utils'
-import { TomatoDots } from '@renderer/components/icons/TomatoMark'
 
 type TaskPatch = UpdateTaskInput['patch']
 
@@ -100,43 +100,43 @@ export function TaskActionsMenu({
         >
           <div className="border-b border-[var(--border)] p-3">
             <div className="text-[10px] font-medium text-[var(--text-tertiary)]">
-              预计番茄数
+              预计时长
             </div>
             <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-[var(--border)] px-2 py-1.5">
               <button
                 type="button"
-                disabled={busy || task.estimatePomodoros <= 1}
+                disabled={busy || task.plannedMinutes <= 5}
                 onClick={() =>
                   void patchTask({
-                    estimatePomodoros: Math.max(1, task.estimatePomodoros - 1),
+                    plannedMinutes: Math.max(5, task.plannedMinutes - 15),
                   })
                 }
-                aria-label="减少番茄数"
+                aria-label="减少时长"
                 className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] disabled:opacity-35"
               >
                 <Minus size={11} weight="bold" />
               </button>
-              <span className="flex flex-1 items-center justify-center gap-1.5 text-[13px] font-medium tabular-nums">
-                <TomatoDots count={1} />
-                {task.estimatePomodoros}
+              <span className="flex-1 text-center text-[13px] font-medium tabular-nums text-[var(--text-primary)]">
+                {formatMinutes(task.plannedMinutes)}
               </span>
               <button
                 type="button"
-                disabled={busy || task.estimatePomodoros >= 99}
+                disabled={busy || task.plannedMinutes >= 720}
                 onClick={() =>
                   void patchTask({
-                    estimatePomodoros: Math.min(99, task.estimatePomodoros + 1),
+                    plannedMinutes: Math.min(720, task.plannedMinutes + 15),
                   })
                 }
-                aria-label="增加番茄数"
+                aria-label="增加时长"
                 className="flex h-6 w-6 items-center justify-center rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)] disabled:opacity-35"
               >
                 <Plus size={11} weight="bold" />
               </button>
             </div>
             <div className="mt-1.5 text-[10px] text-[var(--text-tertiary)]">
-              {task.estimatePomodoros} × {task.focusMinutes} 分钟 ={' '}
-              {formatMinutes(task.estimatePomodoros * task.focusMinutes)}
+              {task.startTime && task.endTime
+                ? `已安排 ${formatTimeRange(task.startTime, task.endTime)}`
+                : '未安排具体时段'}
             </div>
           </div>
 

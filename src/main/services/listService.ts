@@ -8,10 +8,12 @@ import type {
 } from '../../shared/contracts'
 import type { DbHandle } from '../db/client'
 import { lists } from '../db/schema'
+import { dailyListName, isDailyListName, todayDateKey } from './dateUtils'
 import { ServiceError } from './errors'
 
-const INBOX_ID = 'inbox'
 const DEFAULT_LIST_COLOR = '#EA615A'
+const DAILY_LIST_COLOR = '#4C9DF2'
+const DAILY_LIST_ICON = 'calendar'
 
 interface ListSummaryRow {
   id: string
@@ -49,6 +51,9 @@ function mapSummary(row: ListSummaryRow): TaskListSummary {
 }
 
 export function listListSummaries(handle: DbHandle): TaskListSummary[] {
+  // 每天第一次打开应用时准备好当天的日期清单，新任务默认落入其中。
+  ensureDailyList(handle, todayDateKey())
+
   const rows = handle.sqlite
     .prepare(`${LIST_SUMMARY_SELECT} ORDER BY l.sort_key ASC`)
     .all() as ListSummaryRow[]
@@ -73,6 +78,73 @@ export function getListSummaryById(
 
 function createSortKey(): string {
   return `${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
+}
+
+/**
+ * 找到或创建某一天对应的日期清单。
+ * 清单名固定为 `2026.10.24` 这种格式，创建任务时默认使用。
+ */
+export function ensureDailyList(
+  handle: DbHandle,
+  dateKey: string,
+): TaskListSummary {
+  const name = dailyListName(dateKey)
+  const existing = handle.sqlite
+    .prepare(`${LIST_SUMMARY_SELECT} AND l.name = ?`)
+    .get(name) as ListSummaryRow | undefined
+
+  if (existing) return mapSummary(existing)
+
+  const now = new Date().toISOString()
+  const id = randomUUID()
+
+  handle.db
+    .insert(lists)
+    .values({
+      id,
+      name,
+      color: DAILY_LIST_COLOR,
+      icon: DAILY_LIST_ICON,
+      sortKey: createSortKey(),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run()
+
+  return getListSummaryById(handle, id)
+}
+
+/**
+ * 兼容旧版本：把收件箱里的任务并入当天日期清单，并隐藏收件箱。
+ * 新数据库不再创建收件箱，旧数据在启动时自动完成迁移。
+ */
+export function migrateLegacyInbox(handle: DbHandle): void {
+  const inbox = handle.sqlite
+    .prepare("SELECT id FROM lists WHERE id = 'inbox' AND deleted_at IS NULL")
+    .get() as { id: string } | undefined
+  if (!inbox) return
+
+  const todayList = ensureDailyList(handle, todayDateKey())
+  const now = new Date().toISOString()
+
+  const migrate = handle.sqlite.transaction(() => {
+    handle.sqlite
+      .prepare(
+        `UPDATE tasks
+         SET list_id = ?, updated_at = ?
+         WHERE list_id = 'inbox' AND deleted_at IS NULL`,
+      )
+      .run(todayList.id, now)
+    handle.sqlite
+      .prepare(
+        `UPDATE lists
+         SET deleted_at = ?, updated_at = ?
+         WHERE id = 'inbox'`,
+      )
+      .run(now, now)
+  })
+
+  migrate()
 }
 
 export function createList(
@@ -121,12 +193,13 @@ export function updateList(
 }
 
 export function removeList(handle: DbHandle, id: string): void {
-  if (id === INBOX_ID) {
-    throw new ServiceError('CONFLICT', '收件箱不能删除')
+  const summary = getListSummaryById(handle, id)
+  if (isDailyListName(summary.name)) {
+    throw new ServiceError('CONFLICT', '日期清单会自动创建，不能删除')
   }
 
-  getListSummaryById(handle, id)
-
+  // 删除清单时任务不删除，统一并入当天日期清单。
+  const targetList = ensureDailyList(handle, todayDateKey())
   const now = new Date().toISOString()
   const remove = handle.sqlite.transaction(() => {
     handle.sqlite
@@ -135,7 +208,7 @@ export function removeList(handle: DbHandle, id: string): void {
          SET list_id = ?, updated_at = ?
          WHERE list_id = ? AND deleted_at IS NULL`,
       )
-      .run(INBOX_ID, now, id)
+      .run(targetList.id, now, id)
     handle.sqlite
       .prepare(
         `UPDATE lists

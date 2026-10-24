@@ -80,7 +80,7 @@ try {
   await window.waitForTimeout(500)
 
   await window.getByRole('link', { name: '返回' }).click()
-  await window.getByRole('heading', { name: '今天', exact: true }).waitFor()
+  await window.getByRole('heading', { name: '未完成', exact: true }).waitFor()
   await window.getByRole('link', { name: '统计' }).click()
   await window.getByRole('heading', { name: '统计', exact: true }).waitFor()
   await window.waitForTimeout(500)

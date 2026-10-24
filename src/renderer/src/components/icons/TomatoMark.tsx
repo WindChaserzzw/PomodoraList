@@ -31,14 +31,16 @@ export function TomatoMark({ className }: { className?: string }) {
 export function TomatoDots({
   count = 1,
   className,
+  label,
 }: {
   count?: number
   className?: string
+  label?: string
 }) {
   return (
     <span
       className={cn('inline-flex items-center gap-[3px]', className)}
-      aria-label={`${count} 个番茄`}
+      aria-label={label ?? `${count} 个番茄`}
     >
       {Array.from({ length: count }, (_, index) => (
         <svg

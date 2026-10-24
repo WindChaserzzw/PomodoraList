@@ -4,6 +4,7 @@ import { X } from '@phosphor-icons/react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { TaskListSummary } from '@shared/contracts'
 import { invalidateTaskData } from '@renderer/lib/queries'
+import { isDailyListName } from '@renderer/lib/utils'
 
 const COLORS = [
   '#EA615A',
@@ -94,7 +95,7 @@ export function ListDialog({ open, onOpenChange, list }: ListDialogProps) {
                 {editing ? '编辑清单' : '创建清单'}
               </Dialog.Title>
               <Dialog.Description className="mt-1 text-[11px] text-[var(--text-tertiary)]">
-                清单用于组织任务；删除清单时任务会移动到收件箱。
+                清单用于组织任务；删除清单时任务会移动到当天清单。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -159,7 +160,7 @@ export function ListDialog({ open, onOpenChange, list }: ListDialogProps) {
 
             <div className="mt-5 flex items-center justify-between gap-2">
               <div>
-                {editing && list?.id !== 'inbox' && (
+                {editing && list && !isDailyListName(list.name) && (
                   confirmDelete ? (
                     <div className="flex items-center gap-1.5">
                       <span className="text-[10px] text-[var(--accent-strong)]">

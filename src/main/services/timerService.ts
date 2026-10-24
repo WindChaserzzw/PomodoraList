@@ -24,8 +24,7 @@ type MilestoneListener = (event: MilestoneEvent) => void
 interface TaskContext {
   id: string
   title: string
-  estimatePomodoros: number
-  focusMinutes: number
+  plannedMinutes: number
   totalMs: number
   taskFocusedMs: number
 }
@@ -107,12 +106,27 @@ export class TimerService {
 
   setDefaultDuration(totalMs: number): void {
     if (!Number.isFinite(totalMs) || totalMs < MIN_MS) return
+    const changed = this.defaultTotalMs !== totalMs
     this.defaultTotalMs = totalMs
 
-    if (!this.task && this.status === 'idle') {
+    // 其他设置项（背景、提醒等）保存时也会走到这里，值没变就不要重置计时器。
+    if (!changed) return
+
+    // 独立专注空闲或刚结束时，立即同步新的番茄时长；
+    // 正在运行/暂停的会话保持原时长，避免打断当前专注。
+    if (!this.task && this.status !== 'running' && this.status !== 'paused') {
+      this.status = 'idle'
       this.resetRemainingMs = totalMs
       this.totalMs = totalMs
       this.remainingMs = totalMs
+      this.focusedMs = 0
+      this.endReason = null
+      this.sessionId = null
+      this.sessionStartedAt = null
+      this.segmentStartedAt = null
+      this.lastBroadcastSecond = -1
+      this.lastMilestone = 0
+      this.stopTicker()
       this.persist()
       this.emit()
     }
@@ -134,8 +148,7 @@ export class TimerService {
       status: this.status,
       taskId: this.task?.id ?? null,
       taskTitle: this.task?.title ?? null,
-      taskEstimatePomodoros: this.task?.estimatePomodoros ?? null,
-      taskFocusMinutes: this.task?.focusMinutes ?? null,
+      taskPlannedMinutes: this.task?.plannedMinutes ?? null,
       totalMs: this.totalMs,
       remainingMs,
       focusedMs,
@@ -180,8 +193,38 @@ export class TimerService {
     this.segmentStartedAt = null
     this.lastBroadcastSecond = -1
     this.lastMilestone = Math.floor(
-      context.taskFocusedMs / (context.focusMinutes * 60_000),
+      context.taskFocusedMs / this.milestoneIntervalMs(),
     )
+    this.persist()
+    this.emit()
+    return this.getSnapshot()
+  }
+
+  /**
+   * 从任务专注切回「独立专注」：结束当前记录，并把倒计时恢复为默认专注时长。
+   */
+  detachTask(): TimerSnapshot {
+    if (this.status === 'running') {
+      this.commitSegment()
+    }
+    if (this.sessionId) {
+      this.finalizeSession('stopped')
+    }
+    this.stopTicker()
+
+    const total = Math.max(MIN_MS, this.defaultTotalMs)
+    this.task = null
+    this.status = 'idle'
+    this.resetRemainingMs = total
+    this.totalMs = total
+    this.remainingMs = total
+    this.focusedMs = 0
+    this.endReason = null
+    this.sessionId = null
+    this.sessionStartedAt = null
+    this.segmentStartedAt = null
+    this.lastBroadcastSecond = -1
+    this.lastMilestone = 0
     this.persist()
     this.emit()
     return this.getSnapshot()
@@ -347,7 +390,7 @@ export class TimerService {
     this.sessionStartedAt = null
     this.segmentStartedAt = null
     this.lastMilestone = Math.floor(
-      context.taskFocusedMs / (context.focusMinutes * 60_000),
+      context.taskFocusedMs / this.milestoneIntervalMs(),
     )
     this.persist()
     this.emit()
@@ -371,6 +414,20 @@ export class TimerService {
     this.persist()
     this.emit()
     return this.getSnapshot()
+  }
+
+  /**
+   * 停止当前专注，并把绑定的任务直接标记为已完成（提前完成）。
+   * 会话按 completed 结算，方便专注记录与统计保持一致。
+   */
+  completeTask(): TimerSnapshot {
+    if (!this.task) {
+      throw new ServiceError('CONFLICT', '当前没有绑定任务')
+    }
+    if (this.status === 'finished' && this.endReason === 'completed') {
+      return this.getSnapshot()
+    }
+    return this.finishTask({ forceTaskComplete: true, notify: false })
   }
 
   /** 应用退出时先暂停、结算并持久化，下一次启动恢复为暂停状态。 */
@@ -435,11 +492,15 @@ export class TimerService {
     return {
       id: task.id,
       title: task.title,
-      estimatePomodoros: task.estimatePomodoros,
-      focusMinutes: task.focusMinutes,
-      totalMs: task.estimatePomodoros * task.focusMinutes * 60_000,
+      plannedMinutes: task.plannedMinutes,
+      totalMs: task.plannedMinutes * 60_000,
       taskFocusedMs: task.focusedMs,
     }
+  }
+
+  /** 里程碑间隔跟随设置的默认专注时长。 */
+  private milestoneIntervalMs(): number {
+    return Math.max(60_000, this.defaultTotalMs)
   }
 
   private safeGetTask(taskId: string): TaskItem | null {
@@ -488,7 +549,7 @@ export class TimerService {
     this.segmentStartedAt = null
     this.status = 'idle'
     this.lastMilestone = Math.floor(
-      context.taskFocusedMs / (context.focusMinutes * 60_000),
+      context.taskFocusedMs / this.milestoneIntervalMs(),
     )
     this.persist()
   }
@@ -571,7 +632,7 @@ export class TimerService {
 
   private checkMilestones(snapshot: TimerSnapshot): void {
     if (!this.task) return
-    const perMilestone = this.task.focusMinutes * 60_000
+    const perMilestone = this.milestoneIntervalMs()
     if (perMilestone <= 0) return
 
     const cumulative = this.task.taskFocusedMs + snapshot.focusedMs
@@ -593,8 +654,17 @@ export class TimerService {
 
   private complete(): void {
     if (this.status !== 'running') return
+    this.finishTask({ forceTaskComplete: false, notify: true })
+  }
 
-    this.commitSegment()
+  private finishTask(options: {
+    forceTaskComplete: boolean
+    notify: boolean
+  }): TimerSnapshot {
+    if (this.status === 'running') {
+      this.commitSegment()
+    }
+
     const snapshot = this.getSnapshot()
     this.checkMilestones(snapshot)
     this.remainingMs = 0
@@ -603,14 +673,35 @@ export class TimerService {
     this.stopTicker()
 
     if (this.sessionId) {
-      this.finalizeSession('completed')
+      this.finalizeSession('completed', options.forceTaskComplete)
+    } else if (options.forceTaskComplete && this.task) {
+      this.markTaskDone(this.task.id)
     }
 
     this.persist()
     this.emit()
-    for (const listener of this.finishedListeners) {
-      listener(this.getSnapshot())
+    if (options.notify) {
+      for (const listener of this.finishedListeners) {
+        listener(this.getSnapshot())
+      }
     }
+    return this.getSnapshot()
+  }
+
+  private markTaskDone(taskId: string): void {
+    const now = new Date().toISOString()
+    this.handle.sqlite
+      .prepare(
+        `UPDATE tasks
+         SET status = 'done',
+             completed_at = COALESCE(completed_at, ?),
+             updated_at = ?
+         WHERE id = ? AND status = 'open'`,
+      )
+      .run(now, now, taskId)
+
+    const updated = this.safeGetTask(taskId)
+    if (updated) this.task = this.createTaskContext(updated)
   }
 
   private checkpointSession(focusedMs = this.getSnapshot().focusedMs): void {
@@ -624,7 +715,10 @@ export class TimerService {
       .run(Math.round(focusedMs), this.sessionId)
   }
 
-  private finalizeSession(reason: 'completed' | 'stopped'): void {
+  private finalizeSession(
+    reason: 'completed' | 'stopped',
+    forceTaskComplete = false,
+  ): void {
     if (!this.sessionId) return
 
     const sessionId = this.sessionId
@@ -646,12 +740,11 @@ export class TimerService {
       if (task) {
         const row = this.handle.sqlite
           .prepare(
-            'SELECT estimate_pomodoros, focus_minutes, focused_ms, status FROM tasks WHERE id = ?',
+            'SELECT planned_minutes, focused_ms, status FROM tasks WHERE id = ?',
           )
           .get(task.id) as
           | {
-              estimate_pomodoros: number
-              focus_minutes: number
+              planned_minutes: number
               focused_ms: number
               status: string
             }
@@ -659,8 +752,10 @@ export class TimerService {
 
         if (row) {
           const nextFocusedMs = row.focused_ms + Math.max(0, focusedMs)
-          const totalMs = row.estimate_pomodoros * row.focus_minutes * 60_000
-          const completed = nextFocusedMs >= totalMs && row.status === 'open'
+          const totalMs = row.planned_minutes * 60_000
+          const completed =
+            row.status === 'open' &&
+            (forceTaskComplete || nextFocusedMs >= totalMs)
           this.handle.sqlite
             .prepare(
               `UPDATE tasks
@@ -758,20 +853,18 @@ export class TimerService {
           if (session.task_id) {
             const task = this.handle.sqlite
               .prepare(
-                'SELECT estimate_pomodoros, focus_minutes, focused_ms, status FROM tasks WHERE id = ?',
+                'SELECT planned_minutes, focused_ms, status FROM tasks WHERE id = ?',
               )
               .get(session.task_id) as
               | {
-                  estimate_pomodoros: number
-                  focus_minutes: number
+                  planned_minutes: number
                   focused_ms: number
                   status: string
                 }
               | undefined
             if (task) {
               const nextFocusedMs = task.focused_ms + Math.max(0, session.focused_ms)
-              const totalMs =
-                task.estimate_pomodoros * task.focus_minutes * 60_000
+              const totalMs = task.planned_minutes * 60_000
               const completed = nextFocusedMs >= totalMs && task.status === 'open'
               this.handle.sqlite
                 .prepare(
@@ -846,10 +939,18 @@ export class TimerService {
 
       const context = this.createTaskContext(task)
       const taskRemaining = Math.max(0, context.totalMs - context.taskFocusedMs)
-      const restoredRemaining = Math.max(
-        0,
-        Math.min(taskRemaining, Number(state.remainingMs) || taskRemaining),
-      )
+      // 提前完成任务时 remainingMs 会被写成 0，但计划时长仍有剩余；
+      // 只要任务已经是 done，就必须恢复为 finished，而不是 paused。
+      const restoredRemaining =
+        task.status === 'done'
+          ? 0
+          : Math.max(
+              0,
+              Math.min(
+                taskRemaining,
+                Number(state.remainingMs) || taskRemaining,
+              ),
+            )
 
       this.task = context
       this.resetRemainingMs = Math.max(
@@ -868,7 +969,7 @@ export class TimerService {
       this.sessionStartedAt = null
       this.segmentStartedAt = null
       this.lastMilestone = Math.floor(
-        context.taskFocusedMs / (context.focusMinutes * 60_000),
+        context.taskFocusedMs / this.milestoneIntervalMs(),
       )
       this.persist()
     } catch (error) {

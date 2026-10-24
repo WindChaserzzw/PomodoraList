@@ -30,6 +30,7 @@ const api: Api = {
     update: (input) => invoke(IPC_CHANNELS.listsUpdate, input),
     remove: (input) => invoke(IPC_CHANNELS.listsRemove, input),
     reorder: (input) => invoke(IPC_CHANNELS.listsReorder, input),
+    ensureDaily: (input) => invoke(IPC_CHANNELS.listsEnsureDaily, input),
   },
   tasks: {
     list: (input) => invoke(IPC_CHANNELS.tasksList, input),
@@ -67,11 +68,13 @@ const api: Api = {
   timer: {
     get: () => invoke(IPC_CHANNELS.timerGet),
     loadTask: (input) => invoke(IPC_CHANNELS.timerLoadTask, input),
+    detach: () => invoke(IPC_CHANNELS.timerDetach),
     start: () => invoke(IPC_CHANNELS.timerStart),
     pause: () => invoke(IPC_CHANNELS.timerPause),
     toggle: () => invoke(IPC_CHANNELS.timerToggle),
     reset: () => invoke(IPC_CHANNELS.timerReset),
     seek: (input) => invoke(IPC_CHANNELS.timerSeek, input),
+    completeTask: () => invoke(IPC_CHANNELS.timerCompleteTask),
     stop: () => invoke(IPC_CHANNELS.timerStop),
     onChanged: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, snapshot: TimerSnapshot) => {

@@ -71,8 +71,7 @@ export interface TimerSnapshot {
   status: TimerStatus
   taskId: string | null
   taskTitle: string | null
-  taskEstimatePomodoros: number | null
-  taskFocusMinutes: number | null
+  taskPlannedMinutes: number | null
   totalMs: number
   remainingMs: number
   focusedMs: number
@@ -135,8 +134,16 @@ export type TaskStatus = z.infer<typeof taskStatusSchema>
 export const dateStringSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式必须为 YYYY-MM-DD')
+export const timeStringSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, '时间格式必须为 HH:mm')
 export const prioritySchema = z.number().int().min(0).max(3)
 export type Priority = 0 | 1 | 2 | 3
+
+export const ensureDailyListInputSchema = z.object({
+  date: dateStringSchema,
+})
+export type EnsureDailyListInput = z.infer<typeof ensureDailyListInputSchema>
 
 export const taskListInputSchema = z.object({
   view: taskViewSchema,
@@ -148,10 +155,11 @@ export type TaskListInput = z.infer<typeof taskListInputSchema>
 
 export const createTaskInputSchema = z.object({
   title: z.string().trim().min(1, '任务标题不能为空').max(200, '标题太长'),
-  listId: z.string().min(1),
-  estimatePomodoros: z.number().int().min(1).max(99).optional(),
-  focusMinutes: z.number().int().min(1).max(180).optional(),
+  listId: z.string().min(1).optional(),
+  plannedMinutes: z.number().int().min(1).max(720).optional(),
   dueDate: dateStringSchema.nullable().optional(),
+  startTime: timeStringSchema.nullable().optional(),
+  endTime: timeStringSchema.nullable().optional(),
   priority: prioritySchema.optional(),
   notes: z.string().max(5000, '备注太长').optional(),
   tagIds: z.array(z.string().min(1)).max(12).optional(),
@@ -164,9 +172,10 @@ export const updateTaskInputSchema = z.object({
     .object({
       title: z.string().trim().min(1, '任务标题不能为空').max(200, '标题太长').optional(),
       listId: z.string().min(1).optional(),
-      estimatePomodoros: z.number().int().min(1).max(99).optional(),
-      focusMinutes: z.number().int().min(1).max(180).optional(),
+      plannedMinutes: z.number().int().min(1).max(720).optional(),
       dueDate: dateStringSchema.nullable().optional(),
+      startTime: timeStringSchema.nullable().optional(),
+      endTime: timeStringSchema.nullable().optional(),
       priority: prioritySchema.optional(),
       notes: z.string().max(5000, '备注太长').optional(),
       tagIds: z.array(z.string().min(1)).max(12).optional(),
@@ -228,10 +237,11 @@ export type TaskItem = {
   listColor: string
   title: string
   notes: string
-  estimatePomodoros: number
-  focusMinutes: number
+  plannedMinutes: number
   focusedMs: number
   dueDate: string | null
+  startTime: string | null
+  endTime: string | null
   priority: number
   status: TaskStatus
   completedAt: string | null
@@ -302,6 +312,7 @@ export interface Api {
     update(input: UpdateListInput): Promise<TaskListSummary>
     remove(input: { id: string }): Promise<void>
     reorder(input: ReorderInput): Promise<void>
+    ensureDaily(input: EnsureDailyListInput): Promise<TaskListSummary>
   }
   tasks: {
     list(input: TaskListInput): Promise<TaskItem[]>
@@ -339,11 +350,13 @@ export interface Api {
   timer: {
     get(): Promise<TimerSnapshot>
     loadTask(input: { taskId: string }): Promise<TimerSnapshot>
+    detach(): Promise<TimerSnapshot>
     start(): Promise<TimerSnapshot>
     pause(): Promise<TimerSnapshot>
     toggle(): Promise<TimerSnapshot>
     reset(): Promise<TimerSnapshot>
     seek(input: { remainingMs: number }): Promise<TimerSnapshot>
+    completeTask(): Promise<TimerSnapshot>
     stop(): Promise<TimerSnapshot>
     onChanged(callback: (snapshot: TimerSnapshot) => void): () => void
     onMilestone(callback: (event: MilestoneEvent) => void): () => void

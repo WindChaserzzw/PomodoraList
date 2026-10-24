@@ -129,6 +129,136 @@ textarea {
   }
 }
 
+.focus-ring-progress--running {
+  filter: drop-shadow(0 0 7px rgba(234, 97, 90, 0.35));
+}
+
+.focus-ring-dot--running {
+  animation: focus-ring-breathe 2.6s ease-in-out infinite;
+}
+
+.focus-ring-orbit {
+  transform-origin: 190px 190px;
+  animation: focus-ring-orbit 5.5s linear infinite;
+  will-change: transform;
+}
+
+@keyframes focus-ring-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes focus-ring-breathe {
+  0%,
+  100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.focus-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.focus-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.focus-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border: 2px solid #171a1e;
+  border-radius: 999px;
+  background: #ea615a;
+  box-shadow: 0 0 0 3px rgba(234, 97, 90, 0.2);
+  cursor: grab;
+}
+
+.focus-range:active::-webkit-slider-thumb {
+  cursor: grabbing;
+}
+
+.focus-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.focus-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #171a1e;
+  border-radius: 999px;
+  background: #ea615a;
+  box-shadow: 0 0 0 3px rgba(234, 97, 90, 0.2);
+  cursor: grab;
+}
+
+.focus-picker-content {
+  transform-origin: center top;
+}
+
+.focus-picker-content[data-state='open'] {
+  animation: focus-picker-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.focus-picker-content[data-state='closed'] {
+  animation: focus-picker-out 140ms ease-in forwards;
+}
+
+.focus-picker-label {
+  animation: focus-label-swap 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes focus-picker-in {
+  from {
+    opacity: 0;
+    translate: 0 -7px;
+    scale: 0.98;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes focus-picker-out {
+  from {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+  to {
+    opacity: 0;
+    translate: 0 -4px;
+    scale: 0.985;
+  }
+}
+
+@keyframes focus-label-swap {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

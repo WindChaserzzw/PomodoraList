@@ -23,10 +23,10 @@ export function RouteErrorPage() {
           {getErrorMessage(error)}
         </p>
         <Link
-          to="/today"
+          to="/tasks"
           className="mt-6 inline-flex rounded-lg bg-[var(--accent)] px-4 py-2 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
         >
-          回到今天
+          回到未完成
         </Link>
       </div>
     </div>

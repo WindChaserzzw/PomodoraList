@@ -16,6 +16,7 @@ import {
   tomorrowDateKey,
 } from './dateUtils'
 import { ServiceError } from './errors'
+import { ensureDailyList } from './listService'
 import {
   assertTagsExist,
   getTagsForTaskIds,
@@ -29,10 +30,11 @@ interface TaskRow {
   list_color: string
   title: string
   notes: string
-  estimate_pomodoros: number
-  focus_minutes: number
+  planned_minutes: number
   focused_ms: number
   due_date: string | null
+  start_time: string | null
+  end_time: string | null
   priority: number
   status: string
   completed_at: string | null
@@ -49,10 +51,11 @@ const TASK_SELECT = `
     l.color AS list_color,
     t.title,
     t.notes,
-    t.estimate_pomodoros,
-    t.focus_minutes,
+    t.planned_minutes,
     t.focused_ms,
     t.due_date,
+    t.start_time,
+    t.end_time,
     t.priority,
     t.status,
     t.completed_at,
@@ -73,10 +76,11 @@ function mapTaskRow(row: TaskRow): TaskItem {
     listColor: row.list_color,
     title: row.title,
     notes: row.notes,
-    estimatePomodoros: row.estimate_pomodoros,
-    focusMinutes: row.focus_minutes,
+    plannedMinutes: row.planned_minutes,
     focusedMs: row.focused_ms,
     dueDate: row.due_date,
+    startTime: row.start_time,
+    endTime: row.end_time,
     priority: row.priority,
     status: row.status === 'done' ? 'done' : 'open',
     completedAt: row.completed_at,
@@ -125,19 +129,38 @@ function assertListExists(handle: DbHandle, listId: string): void {
   }
 }
 
+let lastSortValue = 0
+
+/**
+ * 任务排序键严格递增，保证新任务总是追加到列表末尾。
+ * 统一使用 15 位补零数字，和迁移/拖拽重排后的键格式一致。
+ */
 function createSortKey(): string {
-  return `${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`
+  lastSortValue = Math.max(Date.now(), lastSortValue + 1)
+  return String(lastSortValue).padStart(15, '0')
+}
+
+function validateTimeWindow(
+  startTime: string | null,
+  endTime: string | null,
+): void {
+  if ((startTime === null) !== (endTime === null)) {
+    throw new ServiceError('VALIDATION', '开始时间和结束时间需要同时填写')
+  }
+  if (startTime !== null && endTime !== null && endTime <= startTime) {
+    throw new ServiceError('VALIDATION', '结束时间需要晚于开始时间')
+  }
 }
 
 function sortOpen(items: TaskItem[]): TaskItem[] {
   return [...items].sort((a, b) => {
-    const bySort = b.sortKey.localeCompare(a.sortKey)
+    const bySort = a.sortKey.localeCompare(b.sortKey)
     if (bySort !== 0) return bySort
     const dueA = a.dueDate ?? '9999-12-31'
     const dueB = b.dueDate ?? '9999-12-31'
     if (dueA !== dueB) return dueA.localeCompare(dueB)
     if (a.priority !== b.priority) return b.priority - a.priority
-    return b.createdAt.localeCompare(a.createdAt)
+    return a.createdAt.localeCompare(b.createdAt)
   })
 }
 
@@ -184,7 +207,7 @@ export function listTasks(handle: DbHandle, input: TaskListInput): TaskItem[] {
     case 'completed':
       return sortDone(done)
     case 'tasks':
-      return sortOpen(open)
+      return [...sortOpen(open), ...sortDone(done)]
     case 'tag':
       return [...sortOpen(open), ...sortDone(done)]
     case 'list': {
@@ -219,15 +242,22 @@ export function createTask(
   handle: DbHandle,
   input: CreateTaskInput,
 ): TaskItem {
-  assertListExists(handle, input.listId)
-
   const id = randomUUID()
   const now = new Date().toISOString()
   const title = input.title.trim()
+  const dueDate = input.dueDate ?? todayDateKey()
+  const startTime = input.startTime ?? null
+  const endTime = input.endTime ?? null
 
   if (!title) {
     throw new ServiceError('VALIDATION', '任务标题不能为空')
   }
+
+  validateTimeWindow(startTime, endTime)
+
+  // 没有指定清单时，自动落到当天的日期清单（例如「2026.10.24」）。
+  const listId = input.listId ?? ensureDailyList(handle, dueDate).id
+  assertListExists(handle, listId)
 
   const tagIds = assertTagsExist(handle, input.tagIds ?? [])
   const create = handle.sqlite.transaction(() => {
@@ -235,13 +265,14 @@ export function createTask(
       .insert(tasks)
       .values({
         id,
-        listId: input.listId,
+        listId,
         title,
         notes: input.notes ?? '',
-        estimatePomodoros: input.estimatePomodoros ?? 1,
-        focusMinutes: input.focusMinutes ?? 30,
+        plannedMinutes: input.plannedMinutes ?? 30,
         focusedMs: 0,
-        dueDate: input.dueDate ?? null,
+        dueDate,
+        startTime,
+        endTime,
         priority: input.priority ?? 0,
         status: 'open',
         completedAt: null,
@@ -269,12 +300,23 @@ export function updateTask(
     assertListExists(handle, input.patch.listId)
   }
 
+  const nextStartTime =
+    input.patch.startTime !== undefined
+      ? input.patch.startTime
+      : current.startTime
+  const nextEndTime =
+    input.patch.endTime !== undefined ? input.patch.endTime : current.endTime
+  if (input.patch.startTime !== undefined || input.patch.endTime !== undefined) {
+    validateTimeWindow(nextStartTime, nextEndTime)
+  }
+
   const updates: {
     title?: string
     listId?: string
-    estimatePomodoros?: number
-    focusMinutes?: number
+    plannedMinutes?: number
     dueDate?: string | null
+    startTime?: string | null
+    endTime?: string | null
     priority?: number
     notes?: string
     updatedAt: string
@@ -288,13 +330,12 @@ export function updateTask(
     updates.title = title
   }
   if (input.patch.listId !== undefined) updates.listId = input.patch.listId
-  if (input.patch.estimatePomodoros !== undefined) {
-    updates.estimatePomodoros = input.patch.estimatePomodoros
-  }
-  if (input.patch.focusMinutes !== undefined) {
-    updates.focusMinutes = input.patch.focusMinutes
+  if (input.patch.plannedMinutes !== undefined) {
+    updates.plannedMinutes = input.patch.plannedMinutes
   }
   if (input.patch.dueDate !== undefined) updates.dueDate = input.patch.dueDate
+  if (input.patch.startTime !== undefined) updates.startTime = nextStartTime
+  if (input.patch.endTime !== undefined) updates.endTime = nextEndTime
   if (input.patch.priority !== undefined) updates.priority = input.patch.priority
   if (input.patch.notes !== undefined) updates.notes = input.patch.notes
 
@@ -354,7 +395,7 @@ export function reorderTask(handle: DbHandle, input: ReorderInput): void {
     .prepare(
       `SELECT id FROM tasks
        WHERE deleted_at IS NULL
-       ORDER BY sort_key DESC, created_at DESC`,
+       ORDER BY sort_key ASC, created_at ASC`,
     )
     .all() as Array<{ id: string }>
   const ids = rows.map((row) => row.id)
@@ -373,14 +414,13 @@ export function reorderTask(handle: DbHandle, input: ReorderInput): void {
         : targetIndex + 1
   ids.splice(insertAt, 0, moved)
 
-  const width = Math.max(8, String(ids.length).length)
   const now = new Date().toISOString()
   const update = handle.sqlite.prepare(
     'UPDATE tasks SET sort_key = ?, updated_at = ? WHERE id = ?',
   )
   const apply = handle.sqlite.transaction(() => {
     ids.forEach((id, index) => {
-      const key = String(ids.length - index).padStart(width, '0')
+      const key = String(index + 1).padStart(15, '0')
       update.run(key, now, id)
     })
   })

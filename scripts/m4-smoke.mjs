@@ -81,23 +81,33 @@ try {
 
   // 任务拖拽
   await window
-    .getByRole('navigation', { name: '任务视图' })
-    .getByRole('link', { name: /任务/ })
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('link', { name: /未完成/ })
     .click()
-  await window.getByRole('heading', { name: '任务', exact: true }).waitFor()
+  await window.getByRole('heading', { name: '未完成', exact: true }).waitFor()
   await window.waitForTimeout(400)
   const before = await window
     .locator('[data-task-title]')
     .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-title')))
+  assert(
+    JSON.stringify(before) === JSON.stringify(['任务 A', '任务 B', '任务 C']),
+    `新任务没有追加到列表底部：${before}`,
+  )
+  // 按住整行任意位置即可拖动，不再依赖左侧手柄
   await window
     .locator('[data-task-title="任务 A"]')
-    .getByRole('button', { name: '拖动任务排序' })
-    .dragTo(window.locator('[data-task-title="任务 C"]'))
+    .dragTo(window.locator('[data-task-title="任务 C"]'), {
+      sourcePosition: { x: 150, y: 27 },
+      targetPosition: { x: 40, y: 46 },
+    })
   await window.waitForTimeout(800)
   const after = await window
     .locator('[data-task-title]')
     .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-title')))
-  assert(after[0] === '任务 A', `任务拖拽未生效：${before} -> ${after}`)
+  assert(
+    after[after.length - 1] === '任务 A',
+    `任务拖拽未生效：${before} -> ${after}`,
+  )
   await screenshot(window, 'm4-task-drag.png')
 
   // 清单拖拽
@@ -111,7 +121,7 @@ try {
   )
   await window
     .getByRole('button', { name: '拖动排序 项目' })
-    .dragTo(window.getByRole('link', { name: /收件箱/ }), {
+    .dragTo(window.locator('a[href^="#/list/"]').first(), {
       targetPosition: { x: 40, y: 2 },
     })
   await window.waitForTimeout(700)

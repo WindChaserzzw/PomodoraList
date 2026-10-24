@@ -4,6 +4,7 @@ import { ZodError, type ZodType } from 'zod'
 import {
   createListInputSchema,
   createTaskInputSchema,
+  ensureDailyListInputSchema,
   setTaskDoneInputSchema,
   taskIdInputSchema,
   taskSessionsInputSchema,
@@ -29,6 +30,7 @@ import { getStatsOverview } from '../services/statsService'
 import { ServiceError } from '../services/errors'
 import {
   createList,
+  ensureDailyList,
   listListSummaries,
   removeList,
   updateList,
@@ -109,6 +111,11 @@ export function registerIpcHandlers(
   )
   registerHandler(IPC_CHANNELS.listsReorder, reorderInputSchema, (input) =>
     reorderList(handle, input),
+  )
+  registerHandler(
+    IPC_CHANNELS.listsEnsureDaily,
+    ensureDailyListInputSchema,
+    (input) => ensureDailyList(handle, input.date),
   )
 
   registerHandler(IPC_CHANNELS.tasksList, taskListInputSchema, (input) =>
@@ -191,12 +198,18 @@ export function registerIpcHandlers(
   registerHandler(IPC_CHANNELS.timerLoadTask, timerLoadTaskInputSchema, (input) =>
     timerService.loadTask(input.taskId),
   )
+  registerHandler(IPC_CHANNELS.timerDetach, undefined, () =>
+    timerService.detachTask(),
+  )
   registerHandler(IPC_CHANNELS.timerStart, undefined, () => timerService.start())
   registerHandler(IPC_CHANNELS.timerPause, undefined, () => timerService.pause())
   registerHandler(IPC_CHANNELS.timerToggle, undefined, () => timerService.toggle())
   registerHandler(IPC_CHANNELS.timerReset, undefined, () => timerService.reset())
   registerHandler(IPC_CHANNELS.timerSeek, timerSeekInputSchema, (input) =>
     timerService.seek(input.remainingMs),
+  )
+  registerHandler(IPC_CHANNELS.timerCompleteTask, undefined, () =>
+    timerService.completeTask(),
   )
   registerHandler(IPC_CHANNELS.timerStop, undefined, () => timerService.stop())
 

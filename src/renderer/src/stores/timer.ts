@@ -7,8 +7,7 @@ const initialSnapshot: TimerSnapshot = {
   status: 'idle',
   taskId: null,
   taskTitle: null,
-  taskEstimatePomodoros: null,
-  taskFocusMinutes: null,
+  taskPlannedMinutes: null,
   totalMs: DEFAULT_TOTAL_MS,
   remainingMs: DEFAULT_TOTAL_MS,
   focusedMs: 0,
@@ -43,6 +42,10 @@ export function loadTimerTask(taskId: string): Promise<TimerSnapshot | null> {
   return updateTimer(() => window.api.timer.loadTask({ taskId }))
 }
 
+export function detachTimerTask(): Promise<TimerSnapshot | null> {
+  return updateTimer(() => window.api.timer.detach())
+}
+
 export function startTimer(): Promise<TimerSnapshot | null> {
   return updateTimer(() => window.api.timer.start())
 }
@@ -61,6 +64,10 @@ export function resetTimer(): Promise<TimerSnapshot | null> {
 
 export function seekTimer(remainingMs: number): Promise<TimerSnapshot | null> {
   return updateTimer(() => window.api.timer.seek({ remainingMs }))
+}
+
+export function completeTimerTask(): Promise<TimerSnapshot | null> {
+  return updateTimer(() => window.api.timer.completeTask())
 }
 
 export function stopTimer(): Promise<TimerSnapshot | null> {

@@ -48,7 +48,7 @@ export function StatsPage() {
         subtitle="最近 7 天专注趋势与任务完成情况"
       >
         <span className="rounded-full border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[10px] font-medium text-[var(--text-tertiary)]">
-          M4
+          M5
         </span>
       </PageHeader>
 

@@ -44,7 +44,7 @@ try {
   let window = await app.firstWindow({ timeout: 30_000 })
   await window.waitForLoadState('domcontentloaded')
   await window.waitForTimeout(700)
-  await window.getByRole('heading', { name: '今天', exact: true }).waitFor()
+  await window.getByRole('heading', { name: '未完成', exact: true }).waitFor()
 
   // 创建任务，点击标题进入任务绑定专注页
   await window.getByRole('textbox', { name: '新任务标题' }).fill('M2 专注任务')
@@ -73,9 +73,9 @@ try {
   await window.waitForTimeout(300)
   const paused = await window.evaluate(() => window.api.timer.get())
   assert(paused.status === 'paused', '点击编辑时没有暂停')
-  await window.getByLabel('分钟').fill('0')
-  await window.getByLabel('秒').fill('05')
-  await window.getByLabel('秒').press('Enter')
+  await window.getByRole('textbox', { name: '分钟' }).fill('0')
+  await window.getByRole('textbox', { name: '秒' }).fill('05')
+  await window.getByRole('textbox', { name: '秒' }).press('Enter')
   await window.waitForTimeout(400)
   const edited = await window.evaluate(() => window.api.timer.get())
   assert(
@@ -98,7 +98,7 @@ try {
 
   // 创建第二个任务并测试暂停后的重启恢复
   await window.getByRole('link', { name: '返回' }).click()
-  await window.getByRole('heading', { name: '今天', exact: true }).waitFor()
+  await window.getByRole('heading', { name: '未完成', exact: true }).waitFor()
   await window.getByRole('textbox', { name: '新任务标题' }).fill('M2 持久化任务')
   await window.getByRole('button', { name: '添加', exact: true }).click()
   const persistRow = window.locator('[data-task-title="M2 持久化任务"]')

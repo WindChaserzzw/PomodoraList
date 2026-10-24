@@ -6,20 +6,15 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  Bread,
-  CalendarBlank,
-  CalendarCheck,
-  CheckCircle,
   Database,
   DotsSixVertical,
+  ListChecks,
   MagnifyingGlass,
   PencilSimple,
   Plus,
-  Sun,
   Tag,
   Timer,
   Trash,
-  Tray,
   X,
 } from '@phosphor-icons/react'
 import {
@@ -41,7 +36,9 @@ import {
 } from '@renderer/lib/queries'
 import {
   cn,
+  dailyListName,
   formatShortDuration,
+  isDailyListName,
 } from '@renderer/lib/utils'
 import { formatTimer, useTimerStore } from '@renderer/stores/timer'
 import { useUiStore } from '@renderer/stores/ui'
@@ -216,16 +213,16 @@ export function Sidebar() {
     if (!listMenu) return
     const list = listMenu.list
     setListMenu(null)
-    if (list.id === 'inbox') return
+    if (isDailyListName(list.name)) return
     const confirmed = window.confirm(
-      `删除清单「${list.name}」？\n清单里的任务会移动到收件箱。`,
+      `删除清单「${list.name}」？\n清单里的任务会移动到当天清单「${dailyListName()}」。`,
     )
     if (!confirmed) return
     try {
       await window.api.lists.remove({ id: list.id })
       invalidateTaskData(queryClient)
       if (location.pathname === `/list/${list.id}`) {
-        navigate('/today')
+        navigate('/tasks')
       }
     } catch (deleteError) {
       setListActionError(
@@ -292,7 +289,7 @@ export function Sidebar() {
                   aria-label="清空搜索"
                   onClick={() => {
                     setSearch('')
-                    navigate('/today')
+                    navigate('/tasks')
                   }}
                   className="text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
                 >
@@ -306,41 +303,17 @@ export function Sidebar() {
             </form>
           )}
 
-          <nav className="flex flex-col gap-0.5" aria-label="任务视图">
+          <nav className="flex flex-col gap-0.5" aria-label="主导航">
             <NavItem
-              to="/today"
-              label="今天"
+              to="/tasks"
+              label="未完成"
               end
               collapsed={collapsed}
-              icon={<Sun size={19} color="#3BA55D" weight="regular" />}
+              icon={<ListChecks size={19} color="#4C9DF2" weight="regular" />}
               meta={
                 <CountMeta
-                  left={formatShortDuration(counts?.today.minutes ?? 0)}
-                  right={String(counts?.today.count ?? 0)}
-                />
-              }
-            />
-            <NavItem
-              to="/tomorrow"
-              label="明天"
-              collapsed={collapsed}
-              icon={<Bread size={19} color="#DF8C4E" weight="regular" />}
-              meta={
-                <CountMeta
-                  left={formatShortDuration(counts?.tomorrow.minutes ?? 0)}
-                  right={String(counts?.tomorrow.count ?? 0)}
-                />
-              }
-            />
-            <NavItem
-              to="/week"
-              label="本周"
-              collapsed={collapsed}
-              icon={<CalendarBlank size={19} color="#8A6DE9" weight="regular" />}
-              meta={
-                <CountMeta
-                  left={formatShortDuration(counts?.week.minutes ?? 0)}
-                  right={String(counts?.week.count ?? 0)}
+                  left={formatShortDuration(counts?.tasks.minutes ?? 0)}
+                  right={String(counts?.tasks.count ?? 0)}
                 />
               }
             />
@@ -371,41 +344,6 @@ export function Sidebar() {
                     )}
                   />
                 </span>
-              }
-            />
-            <NavItem
-              to="/planned"
-              label="已计划"
-              collapsed={collapsed}
-              icon={<CalendarCheck size={19} color="#4C9DF2" weight="regular" />}
-              meta={
-                <CountMeta
-                  left={formatShortDuration(counts?.planned.minutes ?? 0)}
-                  right={String(counts?.planned.count ?? 0)}
-                />
-              }
-            />
-            <NavItem
-              to="/completed"
-              label="已完成"
-              collapsed={collapsed}
-              icon={<CheckCircle size={19} color="#A9AAAC" weight="regular" />}
-              meta={
-                <span className="text-[11px] tabular-nums text-[var(--text-tertiary)]">
-                  {counts?.completed.count ?? 0}
-                </span>
-              }
-            />
-            <NavItem
-              to="/tasks"
-              label="任务"
-              collapsed={collapsed}
-              icon={<Tray size={19} color="#4C9DF2" weight="regular" />}
-              meta={
-                <CountMeta
-                  left={formatShortDuration(counts?.tasks.minutes ?? 0)}
-                  right={String(counts?.tasks.count ?? 0)}
-                />
               }
             />
           </nav>
@@ -462,36 +400,33 @@ export function Sidebar() {
                     onDrop={(event) => void handleListDrop(event, list)}
                     onContextMenu={(event) => openListMenu(event, list)}
                   >
-                    {list.id !== 'inbox' && (
-                      <button
-                        type="button"
-                        draggable
-                        aria-label={`拖动排序 ${list.name}`}
-                        title="拖动排序"
-                        onClick={(event) => event.stopPropagation()}
-                        onDoubleClick={(event) => event.stopPropagation()}
-                        onDragStart={(event) => {
-                          event.stopPropagation()
-                          event.dataTransfer.effectAllowed = 'move'
-                          event.dataTransfer.setData('text/plain', list.id)
-                          setDraggingListId(list.id)
-                        }}
-                        onDragEnd={() => {
-                          setDraggingListId(null)
-                          setOverListId(null)
-                        }}
-                        className="absolute left-1 top-1/2 z-10 flex h-6 w-4 -translate-y-1/2 cursor-grab items-center justify-center text-[var(--text-tertiary)] opacity-0 transition-opacity group-hover/list:opacity-60 hover:opacity-100 active:cursor-grabbing"
-                      >
-                        <DotsSixVertical size={11} />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      draggable
+                      aria-label={`拖动排序 ${list.name}`}
+                      title="拖动排序"
+                      onClick={(event) => event.stopPropagation()}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                      onDragStart={(event) => {
+                        event.stopPropagation()
+                        event.dataTransfer.effectAllowed = 'move'
+                        event.dataTransfer.setData('text/plain', list.id)
+                        setDraggingListId(list.id)
+                      }}
+                      onDragEnd={() => {
+                        setDraggingListId(null)
+                        setOverListId(null)
+                      }}
+                      className="absolute left-1 top-1/2 z-10 flex h-6 w-4 -translate-y-1/2 cursor-grab items-center justify-center text-[var(--text-tertiary)] opacity-0 transition-opacity group-hover/list:opacity-60 hover:opacity-100 active:cursor-grabbing"
+                    >
+                      <DotsSixVertical size={11} />
+                    </button>
                     <NavLink
                       to={`/list/${list.id}`}
                       draggable={false}
                       className={({ isActive }) =>
                         cn(
-                          'flex h-9 items-center gap-3 rounded-[9px] py-0 pr-9 text-[13px] transition-colors',
-                          list.id === 'inbox' ? 'pl-3' : 'pl-6',
+                          'flex h-9 items-center gap-3 rounded-[9px] py-0 pl-8 pr-9 text-[13px] transition-colors',
                           isActive
                             ? 'bg-[var(--bg-subtle)] font-medium text-[var(--text-primary)]'
                             : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
@@ -654,9 +589,11 @@ export function Sidebar() {
             <button
               type="button"
               role="menuitem"
-              disabled={listMenu.list.id === 'inbox'}
+              disabled={isDailyListName(listMenu.list.name)}
               title={
-                listMenu.list.id === 'inbox' ? '收件箱不能删除' : '删除清单'
+                isDailyListName(listMenu.list.name)
+                  ? '日期清单不能删除'
+                  : '删除清单'
               }
               onClick={() => void handleDeleteList()}
               className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[var(--accent-strong)] hover:bg-[var(--accent-soft)] disabled:cursor-default disabled:opacity-40"
