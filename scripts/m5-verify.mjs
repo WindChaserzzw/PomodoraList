@@ -301,17 +301,29 @@ try {
   await window.waitForTimeout(200)
   await screenshot(window, 'm5-focus-next.png')
 
-  // 5. 清空剩余任务后，自动回到独立专注
-  await window.evaluate(
-    async ({ b, c }) => {
-      await window.api.tasks.setDone({ id: b, done: true })
-      await window.api.tasks.setDone({ id: c, done: true })
-    },
-    { b: taskB.id, c: taskC.id },
-  )
-  await window.getByRole('button', { name: '开始专注', exact: true }).click()
+  // 5. 点击今天列表中的圆圈完成任务
+  await window.getByRole('button', { name: '完成任务 任务 B' }).click()
   await window.waitForTimeout(500)
-  await window.getByRole('button', { name: '停止并完成任务' }).click()
+  const tasksAfterCircle = await window.evaluate(() =>
+    window.api.tasks.list({ view: 'tasks' }),
+  )
+  assert(
+    tasksAfterCircle.find((task) => task.id === taskB.id)?.status === 'done',
+    '点击圆圈未能完成任务 B',
+  )
+  assert(
+    tasksAfterCircle.find((task) => task.id === taskA.id)?.status === 'open',
+    '完成任务 B 不应影响当前任务 A',
+  )
+
+  // 完成剩余 C 后，点击当前任务 A 的圆圈：完成并回到独立专注
+  await window.evaluate(
+    async (taskCId) => {
+      await window.api.tasks.setDone({ id: taskCId, done: true })
+    },
+    taskC.id,
+  )
+  await window.getByRole('button', { name: '完成任务 任务 A' }).click()
 
   await window
     .getByRole('button', { name: /选择专注任务：独立专注/ })
@@ -408,6 +420,7 @@ try {
         autoStandaloneTaskId: standalone.taskId,
         standaloneRemainingMs: standalone.remainingMs,
         composerTomatoCount,
+        circleCompletedTasks: ['任务 B', '任务 A'],
         pomodoroMinutes: settingsAfterPomodoro.focusMinutes,
         pomodoroRemainingMs: timerAfterPomodoro.remainingMs,
         tomatoCountTaskD: taskTomatoCount,

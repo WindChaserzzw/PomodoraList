@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   ArrowCounterClockwise,
   ArrowsOut,
+  Check,
   CheckCircle,
   Clock,
   Pause,
@@ -62,6 +63,7 @@ export function FocusPage() {
 
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
+  const [completingTaskId, setCompletingTaskId] = useState<string | null>(null)
   const [autoAdvanceTaskId, setAutoAdvanceTaskId] = useState<string | null>(
     null,
   )
@@ -241,6 +243,37 @@ export function FocusPage() {
       return
     }
     refreshAfterSessionChange()
+  }
+
+  async function handleCompleteTask(task: TaskItem): Promise<void> {
+    if (completingTaskId) return
+    setCompletingTaskId(task.id)
+    setError(null)
+    try {
+      if (task.id === snapshot.taskId) {
+        setEditing(false)
+        const result = await completeTimerTask()
+        if (!result) {
+          setError('完成任务失败，请重试。')
+          return
+        }
+        refreshAfterSessionChange()
+        // 当前任务可能处于空闲/已完成状态，手动触发后续自动切换。
+        setAutoAdvanceTaskId(task.id)
+        return
+      }
+
+      await window.api.tasks.setDone({ id: task.id, done: true })
+      refreshAfterSessionChange()
+    } catch (completeError) {
+      setError(
+        completeError instanceof Error
+          ? completeError.message
+          : '完成任务失败，请重试。',
+      )
+    } finally {
+      setCompletingTaskId(null)
+    }
   }
 
   async function handlePrimary(): Promise<void> {
@@ -713,23 +746,48 @@ export function FocusPage() {
             <FocusPanel title="今天">
               <div className="mt-3 space-y-1">
                 {todayOpen.slice(0, 5).map((task) => (
-                  <button
+                  <div
                     key={task.id}
-                    type="button"
-                    disabled={running || paused}
-                    onClick={() => void selectTask(task.id)}
                     className={cn(
-                      'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[11px] text-white/55 transition-colors hover:bg-white/[0.05] hover:text-white/85 disabled:cursor-default disabled:opacity-60',
+                      'flex w-full items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-white/55 transition-colors hover:bg-white/[0.05]',
                       snapshot.taskId === task.id &&
                         'bg-white/[0.06] text-white/85',
                     )}
                   >
-                    <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/25" />
-                    <span className="min-w-0 flex-1 truncate">{task.title}</span>
-                    <span className="text-[9px] tabular-nums text-white/30">
-                      {formatMinutes(task.plannedMinutes)}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      aria-label={`完成任务 ${task.title}`}
+                      title="完成任务"
+                      disabled={completingTaskId === task.id}
+                      onClick={() => void handleCompleteTask(task)}
+                      className="group flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/40 transition-colors hover:bg-white/[0.06] hover:text-[var(--focus-mint)] disabled:cursor-default disabled:opacity-50"
+                    >
+                      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white/25 transition-colors group-hover:border-[var(--focus-mint)]">
+                        {completingTaskId === task.id ? (
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--focus-mint)]" />
+                        ) : (
+                          <Check
+                            size={8}
+                            weight="bold"
+                            className="opacity-0 transition-opacity group-hover:opacity-100"
+                          />
+                        )}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={running || paused}
+                      onClick={() => void selectTask(task.id)}
+                      className="flex min-w-0 flex-1 items-center gap-2 py-1 pr-1 text-left transition-colors hover:text-white/85 disabled:cursor-default disabled:opacity-50"
+                    >
+                      <span className="min-w-0 flex-1 truncate">
+                        {task.title}
+                      </span>
+                      <span className="text-[9px] tabular-nums text-white/30">
+                        {formatMinutes(task.plannedMinutes)}
+                      </span>
+                    </button>
+                  </div>
                 ))}
                 {todayOpen.length === 0 && (
                   <p className="rounded-lg bg-white/[0.04] px-3 py-3 text-[10px] text-white/30">
