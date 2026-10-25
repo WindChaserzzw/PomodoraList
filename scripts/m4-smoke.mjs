@@ -57,6 +57,23 @@ try {
   const rowA = window.locator('[data-task-title="任务 A"]')
   await rowA.hover()
   await rowA.getByRole('button', { name: '任务操作' }).click()
+  const actionsMenu = window.getByTestId('task-actions-menu')
+  await actionsMenu.waitFor()
+  assert(
+    (await window.getByText('今天到期').count()) === 0 &&
+      (await window.getByText('明天到期').count()) === 0 &&
+      (await window.getByText('清除日期').count()) === 0,
+    '任务操作菜单仍包含快捷日期项',
+  )
+  assert(
+    (await actionsMenu.evaluate(
+      (element) => getComputedStyle(element).overflowY,
+    )) === 'auto',
+    '任务操作菜单未开启纵向滚动',
+  )
+  await window.screenshot({
+    path: path.join(artifactsDir, 'm4-task-menu.png'),
+  })
   await window.getByRole('button', { name: '编辑任务', exact: true }).click()
   const editDialog = window.getByRole('dialog')
   await editDialog.getByRole('button', { name: '工作', exact: true }).click()
@@ -131,6 +148,29 @@ try {
   assert(listsAfter[0] === '项目', `清单拖拽未生效：${listsBefore} -> ${listsAfter}`)
   await screenshot(window, 'm4-list-drag.png')
 
+  // 右键任务后删除
+  const rowB = window.locator('[data-task-title="任务 B"]')
+  await rowB.click({ button: 'right' })
+  const deleteMenuItem = window.getByRole('menuitem', { name: '删除任务' })
+  await deleteMenuItem.waitFor()
+  await window.screenshot({
+    path: path.join(artifactsDir, 'm4-task-context-menu.png'),
+  })
+  window.once('dialog', (dialog) => void dialog.accept())
+  await deleteMenuItem.click()
+  await window.waitForTimeout(700)
+  assert(
+    (await window.locator('[data-task-title="任务 B"]').count()) === 0,
+    '右键删除任务后任务行仍然存在',
+  )
+  const tasksAfterDelete = await window.evaluate(() =>
+    window.api.tasks.list({ view: 'tasks' }),
+  )
+  assert(
+    !tasksAfterDelete.some((task) => task.title === '任务 B'),
+    '任务 B 未被删除',
+  )
+
   console.log(
     JSON.stringify(
       {
@@ -141,6 +181,7 @@ try {
         taskOrderAfter: after,
         listsBefore,
         listsAfter,
+        rightClickDeletedTask: '任务 B',
         menuBarTitle: 'enabled on macOS via tray.setTitle',
       },
       null,

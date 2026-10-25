@@ -20,8 +20,6 @@ import {
   formatTimeRange,
   priorityColor,
   priorityLabel,
-  todayDateKey,
-  tomorrowDateKey,
 } from '@renderer/lib/utils'
 
 type TaskPatch = UpdateTaskInput['patch']
@@ -93,10 +91,11 @@ export function TaskActionsMenu({
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          data-testid="task-actions-menu"
           align="end"
           sideOffset={6}
           collisionPadding={12}
-          className="z-50 w-[286px] overflow-hidden rounded-[13px] border border-[var(--border)] bg-[var(--bg-surface)] shadow-[var(--shadow-menu)] focus:outline-none"
+          className="z-50 max-h-[calc(100vh-24px)] w-[286px] overflow-y-auto overscroll-contain rounded-[13px] border border-[var(--border)] bg-[var(--bg-surface)] shadow-[var(--shadow-menu)] focus:outline-none"
         >
           <div className="border-b border-[var(--border)] p-3">
             <div className="text-[10px] font-medium text-[var(--text-tertiary)]">
@@ -138,26 +137,6 @@ export function TaskActionsMenu({
                 ? `已安排 ${formatTimeRange(task.startTime, task.endTime)}`
                 : '未安排具体时段'}
             </div>
-          </div>
-
-          <div className="p-1.5">
-            <MenuItem
-              onClick={() =>
-                void patchTask({ dueDate: todayDateKey() }, true)
-              }
-            >
-              今天到期
-            </MenuItem>
-            <MenuItem
-              onClick={() =>
-                void patchTask({ dueDate: tomorrowDateKey() }, true)
-              }
-            >
-              明天到期
-            </MenuItem>
-            <MenuItem onClick={() => void patchTask({ dueDate: null }, true)}>
-              清除日期
-            </MenuItem>
           </div>
 
           <div className="border-t border-[var(--border)] px-3 py-2.5">
@@ -266,23 +245,5 @@ export function TaskActionsMenu({
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
-  )
-}
-
-function MenuItem({
-  children,
-  onClick,
-}: {
-  children: React.ReactNode
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex w-full items-center rounded-md px-2.5 py-2 text-left text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
-    >
-      {children}
-    </button>
   )
 }

@@ -1,10 +1,12 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Check,
   Clock,
   DotsSixVertical,
   Flag,
   Play,
+  Trash,
 } from '@phosphor-icons/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
@@ -31,6 +33,10 @@ interface TaskRowProps {
   onStartFocus: (task: TaskItem, autoStart?: boolean) => void
   dragging?: boolean
   dragOver?: DropPosition | null
+  onContextMenu?: (
+    event: React.MouseEvent<HTMLDivElement>,
+    task: TaskItem,
+  ) => void
   onDragStart?: (event: React.DragEvent<HTMLDivElement>) => void
   onDragEnd?: () => void
   onDragOver?: (event: React.DragEvent<HTMLDivElement>) => void
@@ -45,6 +51,7 @@ export function TaskRow({
   onStartFocus,
   dragging = false,
   dragOver = null,
+  onContextMenu,
   onDragStart,
   onDragEnd,
   onDragOver,
@@ -80,6 +87,7 @@ export function TaskRow({
         dragOver && 'bg-[var(--accent-soft)]',
       )}
       onDoubleClick={() => onEdit(task)}
+      onContextMenu={(event) => onContextMenu?.(event, task)}
       onDragStart={!done ? onDragStart : undefined}
       onDragEnd={!done ? onDragEnd : undefined}
       onDragOver={!done ? onDragOver : undefined}
@@ -237,6 +245,71 @@ export function TaskRows({
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
   const [overPosition, setOverPosition] = useState<DropPosition>('after')
+  const [contextMenu, setContextMenu] = useState<{
+    task: TaskItem
+    x: number
+    y: number
+  } | null>(null)
+  const contextMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!contextMenu) return
+
+    function closeMenu(): void {
+      setContextMenu(null)
+    }
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key === 'Escape') closeMenu()
+    }
+    function onPointerDown(event: PointerEvent): void {
+      if (
+        contextMenuRef.current &&
+        event.target instanceof Node &&
+        contextMenuRef.current.contains(event.target)
+      ) {
+        return
+      }
+      closeMenu()
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', closeMenu)
+    window.addEventListener('scroll', closeMenu, true)
+    document.addEventListener('pointerdown', onPointerDown)
+    requestAnimationFrame(() => {
+      contextMenuRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
+    })
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', closeMenu)
+      window.removeEventListener('scroll', closeMenu, true)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [contextMenu])
+
+  function openContextMenu(
+    event: React.MouseEvent<HTMLDivElement>,
+    task: TaskItem,
+  ): void {
+    event.preventDefault()
+    event.stopPropagation()
+    setContextMenu({ task, x: event.clientX, y: event.clientY })
+  }
+
+  async function deleteContextTask(): Promise<void> {
+    if (!contextMenu) return
+    const task = contextMenu.task
+    setContextMenu(null)
+    const confirmed = window.confirm(`删除任务「${task.title}」？`)
+    if (!confirmed) return
+    try {
+      await window.api.tasks.remove({ id: task.id })
+      invalidateTaskData(queryClient)
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : '删除任务失败')
+    }
+  }
 
   function clearDragState(): void {
     setDraggingId(null)
@@ -334,23 +407,61 @@ export function TaskRows({
   }
 
   return (
-    <div className="surface-card overflow-hidden">
-      {tasks.map((task) => (
-        <TaskRow
-          key={task.id}
-          task={task}
-          lists={lists}
-          onEdit={onEdit}
-          onStartFocus={onStartFocus}
-          dragging={draggingId === task.id}
-          dragOver={overId === task.id ? overPosition : null}
-          onDragStart={(event) => handleDragStart(event, task)}
-          onDragEnd={clearDragState}
-          onDragOver={(event) => handleDragOver(event, task)}
-          onDragLeave={(event) => handleDragLeave(event, task)}
-          onDrop={(event) => void handleDrop(event, task)}
-        />
-      ))}
-    </div>
+    <>
+      <div className="surface-card overflow-hidden">
+        {tasks.map((task) => (
+          <TaskRow
+            key={task.id}
+            task={task}
+            lists={lists}
+            onEdit={onEdit}
+            onStartFocus={onStartFocus}
+            dragging={draggingId === task.id}
+            dragOver={overId === task.id ? overPosition : null}
+            onContextMenu={openContextMenu}
+            onDragStart={(event) => handleDragStart(event, task)}
+            onDragEnd={clearDragState}
+            onDragOver={(event) => handleDragOver(event, task)}
+            onDragLeave={(event) => handleDragLeave(event, task)}
+            onDrop={(event) => void handleDrop(event, task)}
+          />
+        ))}
+      </div>
+
+      {contextMenu &&
+        createPortal(
+          <div
+            ref={contextMenuRef}
+            role="menu"
+            aria-label={`任务操作 ${contextMenu.task.title}`}
+            className="fixed z-[70] w-[196px] rounded-[11px] border border-[var(--border)] bg-[var(--bg-surface)] p-1 shadow-[var(--shadow-menu)]"
+            style={{
+              left: Math.max(
+                8,
+                Math.min(contextMenu.x, window.innerWidth - 204),
+              ),
+              top: Math.max(
+                8,
+                Math.min(contextMenu.y, window.innerHeight - 88),
+              ),
+            }}
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            <p className="truncate px-2 py-1.5 text-[10px] text-[var(--text-tertiary)]">
+              {contextMenu.task.title}
+            </p>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void deleteContextTask()}
+              className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-[var(--accent-strong)] hover:bg-[var(--accent-soft)]"
+            >
+              <Trash size={13} />
+              删除任务
+            </button>
+          </div>,
+          document.body,
+        )}
+    </>
   )
 }
