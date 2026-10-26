@@ -28,7 +28,7 @@ let trayController: TrayController | null = null
 function showMainWindow(): void {
   const window = getMainWindow()
   if (!window) {
-    if (dbHandle) createMainWindow()
+    if (dbHandle) createMainWindow(dbHandle)
     return
   }
   if (window.isMinimized()) window.restore()
@@ -75,7 +75,7 @@ function bootstrap(): void {
       }).show()
     })
     registerIpcHandlers(dbHandle, timerService)
-    createMainWindow()
+    createMainWindow(dbHandle)
     trayController = createTray(timerService, showMainWindow)
     log.info('[app] ready', {
       version: app.getVersion(),
@@ -107,7 +107,7 @@ if (!gotSingleInstanceLock) {
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0 && dbHandle) {
-        createMainWindow()
+        createMainWindow(dbHandle)
       }
     })
 

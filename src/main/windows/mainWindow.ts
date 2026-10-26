@@ -1,6 +1,9 @@
 import path from 'node:path'
 import { BrowserWindow } from 'electron'
 import log from 'electron-log/main'
+import type { DbHandle } from '../db/client'
+import { todayDateKey } from '../services/dateUtils'
+import { ensureDailyList } from '../services/listService'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -8,7 +11,7 @@ export function getMainWindow(): BrowserWindow | null {
   return mainWindow
 }
 
-export function createMainWindow(): BrowserWindow {
+export function createMainWindow(dbHandle: DbHandle): BrowserWindow {
   const window = new BrowserWindow({
     width: 1180,
     height: 800,
@@ -54,11 +57,18 @@ export function createMainWindow(): BrowserWindow {
     log.error('[window] renderer failed to load', { errorCode, errorDescription })
   })
 
+  // 每次新开窗口都直接进入当天日期清单，而不是先停在「未完成」。
+  const todayList = ensureDailyList(dbHandle, todayDateKey())
+  const startHash = `/list/${todayList.id}`
   const rendererUrl = process.env['ELECTRON_RENDERER_URL']
   if (rendererUrl) {
-    void window.loadURL(rendererUrl)
+    const url = new URL(rendererUrl)
+    url.hash = startHash
+    void window.loadURL(url.toString())
   } else {
-    void window.loadFile(path.join(__dirname, '../renderer/index.html'))
+    void window.loadFile(path.join(__dirname, '../renderer/index.html'), {
+      hash: startHash,
+    })
   }
 
   if (process.env['OPEN_DEVTOOLS'] === '1') {

@@ -162,6 +162,36 @@ export class TimerService {
       throw new ServiceError('VALIDATION', '缺少任务')
     }
 
+    const isSameTask = this.task?.id === taskId
+    const task = getTaskById(this.handle, taskId)
+    if (task.status === 'done') {
+      throw new ServiceError('CONFLICT', '这个任务已经完成')
+    }
+
+    // 同任务重新载入时，当前未结算的专注时间也要计入剩余时长。
+    const pendingFocusedMs = isSameTask
+      ? this.status === 'running'
+        ? this.getSnapshot().focusedMs
+        : this.status === 'paused'
+          ? this.focusedMs
+          : 0
+      : 0
+    const totalMs = task.plannedMinutes * 60_000
+    const effectiveFocusedMs = task.focusedMs + pendingFocusedMs
+    const remaining = Math.max(0, totalMs - effectiveFocusedMs)
+    if (remaining <= 0) {
+      throw new ServiceError('CONFLICT', '这个任务没有剩余专注时间')
+    }
+
+    const context: TaskContext = {
+      id: task.id,
+      title: task.title,
+      plannedMinutes: task.plannedMinutes,
+      totalMs,
+      taskFocusedMs: effectiveFocusedMs,
+    }
+
+    // 先验证目标任务，再结束当前会话；切换失败时不会破坏正在进行的专注。
     if (this.status === 'running') {
       this.commitSegment()
     }
@@ -169,17 +199,6 @@ export class TimerService {
       this.finalizeSession('stopped')
     }
     this.stopTicker()
-
-    const task = getTaskById(this.handle, taskId)
-    if (task.status === 'done') {
-      throw new ServiceError('CONFLICT', '这个任务已经完成')
-    }
-
-    const context = this.createTaskContext(task)
-    const remaining = Math.max(0, context.totalMs - context.taskFocusedMs)
-    if (remaining <= 0) {
-      throw new ServiceError('CONFLICT', '这个任务没有剩余专注时间')
-    }
 
     this.task = context
     this.resetRemainingMs = remaining

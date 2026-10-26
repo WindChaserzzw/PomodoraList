@@ -12,7 +12,6 @@ interface FocusTaskPickerProps {
   selectedTaskId: string | null
   selectedTaskTitle: string | null
   selectedTaskPlannedMinutes: number | null
-  disabled: boolean
   onSelect: (taskId: string | null) => void
 }
 
@@ -21,7 +20,6 @@ export function FocusTaskPicker({
   selectedTaskId,
   selectedTaskTitle,
   selectedTaskPlannedMinutes,
-  disabled,
   onSelect,
 }: FocusTaskPickerProps) {
   const selectedValue = selectedTaskId ?? 'standalone'
@@ -38,9 +36,8 @@ export function FocusTaskPicker({
       <Popover.Trigger asChild>
         <button
           type="button"
-          disabled={disabled}
           aria-label={`选择专注任务：${title}`}
-          className="group flex h-11 w-full items-center gap-3 rounded-full border border-white/10 bg-white/[0.07] px-3 text-left text-white/75 shadow-[0_10px_30px_rgba(0,0,0,0.12)] backdrop-blur-md transition-all hover:border-white/20 hover:bg-white/[0.1] disabled:cursor-default disabled:opacity-55 data-[state=open]:border-white/25 data-[state=open]:bg-white/[0.1]"
+          className="group flex h-11 w-full items-center gap-3 rounded-full border border-white/10 bg-white/[0.07] px-3 text-left text-white/75 shadow-[0_10px_30px_rgba(0,0,0,0.12)] backdrop-blur-md transition-all hover:border-white/20 hover:bg-white/[0.1] data-[state=open]:border-white/25 data-[state=open]:bg-white/[0.1]"
         >
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.06]">
             {selectedTaskId ? (

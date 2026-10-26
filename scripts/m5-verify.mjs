@@ -54,6 +54,14 @@ try {
   const today = new Date()
   const dateKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
   const dailyName = dateKey.replaceAll('-', '.')
+  // 应用启动后应直接进入当天日期清单
+  await window
+    .getByRole('heading', { name: dailyName, exact: true })
+    .waitFor({ timeout: 5_000 })
+  assert(
+    window.url().includes('#/list/'),
+    `启动后没有进入当天清单页面：${window.url()}`,
+  )
   const hint = window.getByText(`新任务会保存到当天清单「${dailyName}」`)
   await hint.waitFor({ timeout: 5_000 })
 
@@ -249,6 +257,49 @@ try {
     '运行态缺少圆形动画层',
   )
   await screenshot(window, 'm5-focus-running.png')
+
+  // 运行中切换任务：原任务时间保存，切回后继续剩余时长
+  await window
+    .getByTestId('focus-today-tasks')
+    .getByRole('button', { name: '切换到任务 任务 A' })
+    .click()
+  await window
+    .getByRole('button', { name: /选择专注任务：任务 A/ })
+    .waitFor({ timeout: 5_000 })
+  const switchedToA = await window.evaluate(() => window.api.timer.get())
+  assert(
+    switchedToA.taskId === taskA.id && switchedToA.status === 'idle',
+    '运行中点击任务没有切换到任务 A',
+  )
+  const tasksAfterSwitch = await window.evaluate(() =>
+    window.api.tasks.list({ view: 'tasks' }),
+  )
+  const savedTaskD = tasksAfterSwitch.find((task) => task.id === taskD.id)
+  assert(
+    (savedTaskD?.focusedMs ?? 0) > 0,
+    '切换任务后原任务 D 的专注时间没有保存',
+  )
+
+  await window
+    .getByTestId('focus-today-tasks')
+    .getByRole('button', { name: '切换到任务 任务 D' })
+    .click()
+  await window
+    .getByRole('button', { name: /选择专注任务：任务 D/ })
+    .waitFor({ timeout: 5_000 })
+  const resumedD = await window.evaluate(() => window.api.timer.get())
+  assert(
+    resumedD.taskId === taskD.id && resumedD.status === 'idle',
+    '切回任务 D 失败',
+  )
+  assert(
+    resumedD.remainingMs < 60 * 60 * 1000 &&
+      resumedD.remainingMs > 59 * 60 * 1000,
+    `切回任务 D 后剩余时间不正确：${resumedD.remainingMs}`,
+  )
+
+  await window.getByRole('button', { name: '开始专注', exact: true }).click()
+  await window.waitForTimeout(500)
   await window.getByRole('button', { name: '暂停', exact: true }).click()
   await window.waitForTimeout(350)
   assert(
@@ -301,9 +352,47 @@ try {
   await window.waitForTimeout(200)
   await screenshot(window, 'm5-focus-next.png')
 
-  // 5. 点击今天列表中的圆圈完成任务
+  // 其他日期的任务应进入「其他任务」栏
+  const tomorrowKey = `${tomorrow.getFullYear()}-${String(
+    tomorrow.getMonth() + 1,
+  ).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`
+  const taskE = await window.evaluate(
+    async ({ listId, dueDate }) => {
+      return window.api.tasks.create({
+        title: '任务 E',
+        listId,
+        plannedMinutes: 30,
+        dueDate,
+      })
+    },
+    { listId: taskD.listId, dueDate: tomorrowKey },
+  )
+
+  // 5. 点击今天列表中的圆圈完成任务 B
   await window.getByRole('button', { name: '完成任务 任务 B' }).click()
   await window.waitForTimeout(500)
+  const otherPanel = window.getByTestId('focus-other-tasks')
+  await otherPanel.getByText('任务 E').waitFor({ timeout: 5_000 })
+  assert(
+    (await window.getByTestId('focus-today-tasks').getByText('任务 E').count()) ===
+      0,
+    '其他日期任务出现在今天栏',
+  )
+  const todayListScrollable =
+    (await window
+      .getByTestId('focus-today-tasks')
+      .evaluate((element) => getComputedStyle(element).overflowY)) === 'auto'
+  const otherListScrollable =
+    (await window
+      .getByTestId('focus-other-tasks')
+      .evaluate((element) => getComputedStyle(element).overflowY)) === 'auto'
+  assert(
+    todayListScrollable && otherListScrollable,
+    '任务栏没有开启纵向滚动',
+  )
+  await window.screenshot({
+    path: path.join(artifactsDir, 'm5-focus-other-tasks.png'),
+  })
   const tasksAfterCircle = await window.evaluate(() =>
     window.api.tasks.list({ view: 'tasks' }),
   )
@@ -316,12 +405,13 @@ try {
     '完成任务 B 不应影响当前任务 A',
   )
 
-  // 完成剩余 C 后，点击当前任务 A 的圆圈：完成并回到独立专注
+  // 完成剩余 C/E 后，点击当前任务 A 的圆圈：完成并回到独立专注
   await window.evaluate(
-    async (taskCId) => {
-      await window.api.tasks.setDone({ id: taskCId, done: true })
+    async ({ c, e }) => {
+      await window.api.tasks.setDone({ id: c, done: true })
+      await window.api.tasks.setDone({ id: e, done: true })
     },
-    taskC.id,
+    { c: taskC.id, e: taskE.id },
   )
   await window.getByRole('button', { name: '完成任务 任务 A' }).click()
 
@@ -341,7 +431,7 @@ try {
     window.api.tasks.list({ view: 'tasks' }),
   )
   assert(
-    [taskA.id, taskB.id, taskC.id, taskD.id].every(
+    [taskA.id, taskB.id, taskC.id, taskD.id, taskE.id].every(
       (id) => tasksAfterAll.find((task) => task.id === id)?.status === 'done',
     ),
     '自动切换测试中的任务没有全部完成',
@@ -421,6 +511,11 @@ try {
         standaloneRemainingMs: standalone.remainingMs,
         composerTomatoCount,
         circleCompletedTasks: ['任务 B', '任务 A'],
+        savedTaskDFocusedMs: savedTaskD?.focusedMs ?? 0,
+        resumedTaskDRemainingMs: resumedD.remainingMs,
+        otherDateTask: taskE.title,
+        todayListScrollable,
+        otherListScrollable,
         pomodoroMinutes: settingsAfterPomodoro.focusMinutes,
         pomodoroRemainingMs: timerAfterPomodoro.remainingMs,
         tomatoCountTaskD: taskTomatoCount,

@@ -44,7 +44,9 @@ try {
   let window = await app.firstWindow({ timeout: 30_000 })
   await window.waitForLoadState('domcontentloaded')
   await window.waitForTimeout(700)
-  await window.getByRole('heading', { name: '未完成', exact: true }).waitFor()
+  await window
+    .getByRole('textbox', { name: '新任务标题' })
+    .waitFor({ timeout: 5_000 })
 
   // 创建任务，点击标题进入任务绑定专注页
   await window.getByRole('textbox', { name: '新任务标题' }).fill('M2 专注任务')

@@ -38,7 +38,13 @@ import {
   focusBackgroundOption,
   type FocusBackground,
 } from '@renderer/lib/focusBackgrounds'
-import { cn, formatMinutes, formatTimeRange } from '@renderer/lib/utils'
+import {
+  cn,
+  formatDueDateLabel,
+  formatMinutes,
+  formatTimeRange,
+  todayDateKey,
+} from '@renderer/lib/utils'
 import {
   completeTimerTask,
   detachTimerTask,
@@ -56,7 +62,6 @@ export function FocusPage() {
   const requestedTaskId = searchParams.get('taskId')
   const snapshot = useTimerStore((state) => state.snapshot)
   const tasksQuery = useTasks({ view: 'tasks' })
-  const todayTasksQuery = useTasks({ view: 'today' })
   const focusTodayQuery = useFocusToday()
   const settingsQuery = useSettings()
   const queryClient = useQueryClient()
@@ -86,9 +91,9 @@ export function FocusPage() {
   const openTasks = (tasksQuery.data ?? []).filter(
     (task) => task.status === 'open',
   )
-  const todayOpen = (todayTasksQuery.data ?? []).filter(
-    (task) => task.status === 'open',
-  )
+  const todayKey = todayDateKey()
+  const todayTasks = openTasks.filter((task) => task.dueDate === todayKey)
+  const otherTasks = openTasks.filter((task) => task.dueDate !== todayKey)
   const currentTask = openTasks.find((task) => task.id === snapshot.taskId)
   const running = snapshot.status === 'running'
   const paused = snapshot.status === 'paused'
@@ -123,7 +128,6 @@ export function FocusPage() {
       return
     }
     if (snapshot.taskId === requestedTaskId) return
-    if (running || paused) return
     if (!openTasks.some((task) => task.id === requestedTaskId)) return
     if (attemptedTaskRef.current === requestedTaskId) return
 
@@ -214,11 +218,12 @@ export function FocusPage() {
   }, [autoAdvanceTaskId, openTasks, snapshot.taskId, tasksQuery.isSuccess])
 
   async function selectTask(taskId: string): Promise<void> {
-    if (running) return
+    const previousTaskId = snapshot.taskId
     setError(null)
     setEditing(false)
 
     if (!taskId) {
+      if (!snapshot.taskId) return
       // 先清掉 URL 再切换计时器，并暂时标记旧请求，
       // 避免 effect 在 URL 更新前又把旧任务载入回来。
       if (requestedTaskId) attemptedTaskRef.current = requestedTaskId
@@ -227,6 +232,9 @@ export function FocusPage() {
       setSearchParams(next, { replace: true })
       const detached = await detachTimerTask()
       if (!detached) {
+        if (previousTaskId) {
+          setSearchParams({ taskId: previousTaskId }, { replace: true })
+        }
         setError('无法切换到独立专注，请重试。')
         return
       }
@@ -235,10 +243,18 @@ export function FocusPage() {
       return
     }
 
+    if (taskId === snapshot.taskId) return
+
     attemptedTaskRef.current = taskId
     setSearchParams({ taskId }, { replace: true })
     const result = await loadTimerTask(taskId)
     if (!result) {
+      if (previousTaskId) {
+        setSearchParams({ taskId: previousTaskId }, { replace: true })
+      } else {
+        setSearchParams({}, { replace: true })
+      }
+      attemptedTaskRef.current = previousTaskId
       setError('无法载入任务，可能已经完成或没有剩余时间。')
       return
     }
@@ -485,12 +501,11 @@ export function FocusPage() {
                 selectedTaskId={snapshot.taskId}
                 selectedTaskTitle={snapshot.taskTitle}
                 selectedTaskPlannedMinutes={snapshot.taskPlannedMinutes}
-                disabled={running}
                 onSelect={(taskId) => void selectTask(taskId ?? '')}
               />
-              {snapshot.taskId && running && (
+              {snapshot.taskId && (running || paused) && (
                 <p className="mt-2 text-center text-[10px] text-white/25">
-                  暂停后可切换任务或独立专注
+                  切换任务会保存当前专注时间
                 </p>
               )}
               <div className="mt-2 flex justify-center">
@@ -744,57 +759,28 @@ export function FocusPage() {
             </FocusPanel>
 
             <FocusPanel title="今天">
-              <div className="mt-3 space-y-1">
-                {todayOpen.slice(0, 5).map((task) => (
-                  <div
-                    key={task.id}
-                    className={cn(
-                      'flex w-full items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-white/55 transition-colors hover:bg-white/[0.05]',
-                      snapshot.taskId === task.id &&
-                        'bg-white/[0.06] text-white/85',
-                    )}
-                  >
-                    <button
-                      type="button"
-                      aria-label={`完成任务 ${task.title}`}
-                      title="完成任务"
-                      disabled={completingTaskId === task.id}
-                      onClick={() => void handleCompleteTask(task)}
-                      className="group flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/40 transition-colors hover:bg-white/[0.06] hover:text-[var(--focus-mint)] disabled:cursor-default disabled:opacity-50"
-                    >
-                      <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white/25 transition-colors group-hover:border-[var(--focus-mint)]">
-                        {completingTaskId === task.id ? (
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--focus-mint)]" />
-                        ) : (
-                          <Check
-                            size={8}
-                            weight="bold"
-                            className="opacity-0 transition-opacity group-hover:opacity-100"
-                          />
-                        )}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={running || paused}
-                      onClick={() => void selectTask(task.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2 py-1 pr-1 text-left transition-colors hover:text-white/85 disabled:cursor-default disabled:opacity-50"
-                    >
-                      <span className="min-w-0 flex-1 truncate">
-                        {task.title}
-                      </span>
-                      <span className="text-[9px] tabular-nums text-white/30">
-                        {formatMinutes(task.plannedMinutes)}
-                      </span>
-                    </button>
-                  </div>
-                ))}
-                {todayOpen.length === 0 && (
-                  <p className="rounded-lg bg-white/[0.04] px-3 py-3 text-[10px] text-white/30">
-                    暂无今日任务
-                  </p>
-                )}
-              </div>
+              <FocusTaskList
+                testId="focus-today-tasks"
+                tasks={todayTasks}
+                currentTaskId={snapshot.taskId}
+                completingTaskId={completingTaskId}
+                emptyText="暂无今日任务"
+                onSelect={(taskId) => void selectTask(taskId)}
+                onComplete={(task) => void handleCompleteTask(task)}
+              />
+            </FocusPanel>
+
+            <FocusPanel title="其他任务">
+              <FocusTaskList
+                testId="focus-other-tasks"
+                tasks={otherTasks}
+                currentTaskId={snapshot.taskId}
+                completingTaskId={completingTaskId}
+                showDueDate
+                emptyText="暂无其他日期任务"
+                onSelect={(taskId) => void selectTask(taskId)}
+                onComplete={(task) => void handleCompleteTask(task)}
+              />
             </FocusPanel>
 
             <FocusPanel title="今日专注记录">
@@ -823,6 +809,87 @@ export function FocusPage() {
           </aside>
         </div>
       </div>
+    </div>
+  )
+}
+
+function FocusTaskList({
+  tasks,
+  currentTaskId,
+  completingTaskId,
+  showDueDate = false,
+  emptyText,
+  onSelect,
+  onComplete,
+  testId,
+}: {
+  tasks: TaskItem[]
+  currentTaskId: string | null
+  completingTaskId: string | null
+  showDueDate?: boolean
+  emptyText: string
+  onSelect: (taskId: string) => void
+  onComplete: (task: TaskItem) => void
+  testId: string
+}) {
+  return (
+    <div
+      data-testid={testId}
+      className="mt-3 max-h-[190px] space-y-1 overflow-y-auto overscroll-contain pr-1"
+    >
+      {tasks.map((task) => (
+        <div
+          key={task.id}
+          className={cn(
+            'flex w-full items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-white/55 transition-colors hover:bg-white/[0.05]',
+            currentTaskId === task.id && 'bg-white/[0.06] text-white/85',
+          )}
+        >
+          <button
+            type="button"
+            aria-label={`完成任务 ${task.title}`}
+            title="完成任务"
+            disabled={completingTaskId === task.id}
+            onClick={() => onComplete(task)}
+            className="group flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/40 transition-colors hover:bg-white/[0.06] hover:text-[var(--focus-mint)] disabled:cursor-default disabled:opacity-50"
+          >
+            <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white/25 transition-colors group-hover:border-[var(--focus-mint)]">
+              {completingTaskId === task.id ? (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--focus-mint)]" />
+              ) : (
+                <Check
+                  size={8}
+                  weight="bold"
+                  className="opacity-0 transition-opacity group-hover:opacity-100"
+                />
+              )}
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label={`切换到任务 ${task.title}`}
+            onClick={() => onSelect(task.id)}
+            className="flex min-w-0 flex-1 items-center gap-2 py-1 pr-1 text-left transition-colors hover:text-white/85"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{task.title}</span>
+              {showDueDate && (
+                <span className="mt-0.5 block text-[8px] text-white/25">
+                  {formatDueDateLabel(task.dueDate)}
+                </span>
+              )}
+            </span>
+            <span className="shrink-0 text-[9px] tabular-nums text-white/30">
+              {formatMinutes(task.plannedMinutes)}
+            </span>
+          </button>
+        </div>
+      ))}
+      {tasks.length === 0 && (
+        <p className="rounded-lg bg-white/[0.04] px-3 py-3 text-[10px] text-white/30">
+          {emptyText}
+        </p>
+      )}
     </div>
   )
 }
